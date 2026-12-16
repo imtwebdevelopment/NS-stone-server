@@ -1,3 +1,4 @@
+import fs from 'fs';
 import XLSX from 'xlsx';
 
 const YELLOW = new Set(['FFFFFF00', 'FFFF00']);
@@ -83,7 +84,7 @@ const productRecord = ({ name, category, brand, source, subcategory = '', varian
 });
 
 export const parseWebsiteWorkbook = filePath => {
-  const workbook = XLSX.readFile(filePath, { cellStyles: true, cellNF: true });
+  const workbook = XLSX.read(fs.readFileSync(filePath), { type: 'buffer', cellStyles: true, cellNF: true });
   const sheetName = workbook.SheetNames[0];
   if (!sheetName) throw new Error('Workbook has no worksheets');
 
