@@ -1,4 +1,5 @@
 import express from 'express';
+import zlib from 'zlib';
 import dotenv from 'dotenv';
 import { fileURLToPath } from 'url';
 import mongoose from 'mongoose';
@@ -96,6 +97,29 @@ connectDB().then(connected => {
 // Middleware - allow generous limit for Base64 image uploads
 app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
+
+// Gzip JSON responses >= 1 KB for faster catalog loading
+app.use((req, res, next) => {
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (!acceptEncoding.includes('gzip')) return next();
+
+  const origJson = res.json.bind(res);
+  res.json = body => {
+    const raw = JSON.stringify(body);
+    if (raw.length < 1024) {
+      return origJson(body);
+    }
+    zlib.gzip(Buffer.from(raw, 'utf8'), (err, compressed) => {
+      if (err) return origJson(body);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.send(compressed);
+    });
+    return res;
+  };
+  next();
+});
 
 // Routes
 app.use('/api/products', productRoutes);
