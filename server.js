@@ -23,18 +23,24 @@ dotenv.config({ path: fileURLToPath(new URL('./.env', import.meta.url)) });
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-const normalizeConfiguredOrigin = (value, name) => {
-  if (!value) return null;
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new Error(`[CORS] ${name} must be a valid frontend origin.`);
-  }
-  if (!['http:', 'https:'].includes(url.protocol)) {
-    throw new Error(`[CORS] ${name} must use HTTP or HTTPS.`);
-  }
-  return url.origin;
+const parseConfiguredOrigins = (value, name) => {
+  if (!value) return [];
+  return String(value)
+    .split(',')
+    .map(item => item.trim())
+    .filter(Boolean)
+    .map(item => {
+      let url;
+      try {
+        url = new URL(item);
+      } catch {
+        throw new Error(`[CORS] ${name} must contain valid frontend origins.`);
+      }
+      if (!['http:', 'https:'].includes(url.protocol)) {
+        throw new Error(`[CORS] ${name} must use HTTP or HTTPS.`);
+      }
+      return url.origin;
+    });
 };
 
 if (process.env.NODE_ENV === 'production' && (!process.env.CLIENT_URL || !process.env.ADMIN_URL)) {
@@ -46,9 +52,13 @@ const allowedOrigins = new Set([
   'http://localhost:5174',
   'http://127.0.0.1:5173',
   'http://127.0.0.1:5174',
-  normalizeConfiguredOrigin(process.env.CLIENT_URL, 'CLIENT_URL'),
-  normalizeConfiguredOrigin(process.env.ADMIN_URL, 'ADMIN_URL')
-].filter(Boolean));
+  'https://ns-stone-website.vercel.app',
+  'https://ecommerce-client-ochre-two.vercel.app',
+  'https://ecommerce-admin-three-beta.vercel.app',
+  ...parseConfiguredOrigins(process.env.CLIENT_URL, 'CLIENT_URL'),
+  ...parseConfiguredOrigins(process.env.ADMIN_URL, 'ADMIN_URL'),
+  ...parseConfiguredOrigins(process.env.CORS_ORIGINS, 'CORS_ORIGINS')
+]);
 
 app.use(cors({
   origin: (origin, callback) => {
