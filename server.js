@@ -53,6 +53,7 @@ const allowedOrigins = new Set([
   'http://127.0.0.1:5173',
   'http://127.0.0.1:5174',
   'https://ns-stone-website.vercel.app',
+  'https://ns-stone-adminpanel.vercel.app',
   'https://ecommerce-client-ochre-two.vercel.app',
   'https://ecommerce-admin-three-beta.vercel.app',
   ...parseConfiguredOrigins(process.env.CLIENT_URL, 'CLIENT_URL'),
