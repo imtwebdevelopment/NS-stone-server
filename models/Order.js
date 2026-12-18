@@ -62,7 +62,15 @@ const orderSchema = new mongoose.Schema(
     taxPrice: { type: Number, default: 0 },
     shippingPrice: { type: Number, default: 0 },
     discountAmount: { type: Number, default: 0 },
+    couponCode: { type: String, default: '' },
     totalPrice: { type: Number, required: true },
+    deliveryDetails: {
+      zoneName: { type: String, default: '' },
+      baseDeliveryCharge: { type: Number, default: 0 },
+      freeDeliveryApplied: { type: Boolean, default: false },
+      freeDeliveryMinOrder: { type: Number, default: null },
+      estimatedDelivery: { type: String, default: '' }
+    },
     orderStatus: {
       type: String,
       enum: ['Order Placed', 'Confirmed', 'Processing', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'],

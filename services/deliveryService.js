@@ -1,5 +1,17 @@
 import Warehouse from '../models/Warehouse.js';
 import ServiceablePincode from '../models/ServiceablePincode.js';
+import DeliveryZone from '../models/DeliveryZone.js';
+import DeliverySettings from '../models/DeliverySettings.js';
+
+const INDIAN_PINCODE_REGEX = /^[1-9][0-9]{5}$/;
+
+const DEFAULT_DELIVERY_SETTINGS = {
+  key: 'default',
+  defaultDeliveryCharge: 150,
+  freeDeliveryMinOrder: 1999,
+  defaultEstimatedDelivery: 'Delivery in 2–5 days',
+  allowUnlistedPincodes: true
+};
 
 const DEFAULT_WAREHOUSE = {
   name: 'Bengaluru Central Hub',
@@ -113,36 +125,122 @@ export const ensureDefaultWarehouse = async () => {
   return Warehouse.find({ isActive: true }).lean();
 };
 
-export const calculateDeliveryForPincode = async pincode => {
-  // Check explicit ServiceablePincode override in DB first
+export const getOrCreateDeliverySettings = async () => {
+  if (DeliverySettings.db?.readyState !== 1) {
+    return { ...DEFAULT_DELIVERY_SETTINGS };
+  }
+  let settings = await DeliverySettings.findOne({ key: 'default' }).lean();
+  if (!settings) {
+    try {
+      const created = await DeliverySettings.create(DEFAULT_DELIVERY_SETTINGS);
+      settings = created.toObject();
+    } catch {
+      settings = await DeliverySettings.findOne({ key: 'default' }).lean();
+    }
+  }
+  return settings || { ...DEFAULT_DELIVERY_SETTINGS };
+};
+
+const toNonNegativeNumberOrNull = value => {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 0 ? num : null;
+};
+
+export const calculateDeliveryQuote = async ({ pincode, subtotal = 0 } = {}) => {
+  const cleanPincode = String(pincode || '').trim();
+  const normalizedSubtotal = Math.max(0, Number(subtotal) || 0);
+
+  if (!INDIAN_PINCODE_REGEX.test(cleanPincode)) {
+    return {
+      serviceable: false,
+      pincode: cleanPincode,
+      city: '',
+      state: '',
+      distanceKm: null,
+      estimatedDelivery: '',
+      deliveryMessage: '',
+      zoneId: null,
+      zoneName: '',
+      baseDeliveryCharge: 0,
+      freeDeliveryMinOrder: null,
+      freeDeliveryApplied: false,
+      deliveryCharge: 0,
+      amountForFreeDelivery: null,
+      message: 'Please enter a valid 6-digit Indian pincode.'
+    };
+  }
+
+  const settings = await getOrCreateDeliverySettings();
+
+  // Check explicit ServiceablePincode override in DB first (including inactive/disabled records)
   let dbPincode = null;
   if (ServiceablePincode.db?.readyState === 1) {
-    dbPincode = await ServiceablePincode.findOne({ pincode, isActive: true }).lean();
-    if (dbPincode && !dbPincode.isServiceable) {
+    dbPincode = await ServiceablePincode.findOne({ pincode: cleanPincode })
+      .populate('zone')
+      .lean();
+
+    if (dbPincode && (!dbPincode.isActive || !dbPincode.isServiceable)) {
       return {
         serviceable: false,
-        pincode,
+        pincode: cleanPincode,
         city: dbPincode.city || '',
         state: dbPincode.state || '',
         distanceKm: null,
         estimatedDelivery: '',
+        deliveryMessage: dbPincode.deliveryMessage || '',
+        zoneId: dbPincode.zone?._id ? String(dbPincode.zone._id) : null,
+        zoneName: dbPincode.zone?.name || '',
+        baseDeliveryCharge: 0,
+        freeDeliveryMinOrder: null,
+        freeDeliveryApplied: false,
+        deliveryCharge: 0,
+        amountForFreeDelivery: null,
         message: 'Currently unavailable at your location.'
       };
     }
   }
 
-  const geo = await geocodeIndianPincode(pincode);
-  const city = dbPincode?.city || geo.city;
-  const state = dbPincode?.state || geo.state;
-
-  if (!city && geo.latitude === null) {
+  if (!dbPincode && settings.allowUnlistedPincodes === false) {
     return {
       serviceable: false,
-      pincode,
+      pincode: cleanPincode,
       city: '',
       state: '',
       distanceKm: null,
       estimatedDelivery: '',
+      deliveryMessage: '',
+      zoneId: null,
+      zoneName: '',
+      baseDeliveryCharge: 0,
+      freeDeliveryMinOrder: null,
+      freeDeliveryApplied: false,
+      deliveryCharge: 0,
+      amountForFreeDelivery: null,
+      message: 'Currently unavailable at your location.'
+    };
+  }
+
+  const geo = await geocodeIndianPincode(cleanPincode);
+  const city = dbPincode?.city || geo.city;
+  const state = dbPincode?.state || geo.state;
+
+  if (!dbPincode && !city && geo.latitude === null) {
+    return {
+      serviceable: false,
+      pincode: cleanPincode,
+      city: '',
+      state: '',
+      distanceKm: null,
+      estimatedDelivery: '',
+      deliveryMessage: '',
+      zoneId: null,
+      zoneName: '',
+      baseDeliveryCharge: 0,
+      freeDeliveryMinOrder: null,
+      freeDeliveryApplied: false,
+      deliveryCharge: 0,
+      amountForFreeDelivery: null,
       message: 'Currently unavailable at your location.'
     };
   }
@@ -151,11 +249,19 @@ export const calculateDeliveryForPincode = async pincode => {
   if (!warehouses || warehouses.length === 0) {
     return {
       serviceable: false,
-      pincode,
+      pincode: cleanPincode,
       city,
       state,
       distanceKm: null,
       estimatedDelivery: '',
+      deliveryMessage: '',
+      zoneId: null,
+      zoneName: '',
+      baseDeliveryCharge: 0,
+      freeDeliveryMinOrder: null,
+      freeDeliveryApplied: false,
+      deliveryCharge: 0,
+      amountForFreeDelivery: null,
       message: 'Currently unavailable at your location.'
     };
   }
@@ -173,30 +279,94 @@ export const calculateDeliveryForPincode = async pincode => {
     }
   } else {
     nearest = warehouses[0];
-    minDistance = pincode.startsWith('560') ? 4.5 : 150;
+    minDistance = cleanPincode.startsWith('560') ? 4.5 : 150;
   }
 
-  if (!nearest) {
+  if (!nearest && !dbPincode) {
     return {
       serviceable: false,
-      pincode,
+      pincode: cleanPincode,
       city,
       state,
       distanceKm: null,
       estimatedDelivery: '',
+      deliveryMessage: '',
+      zoneId: null,
+      zoneName: '',
+      baseDeliveryCharge: 0,
+      freeDeliveryMinOrder: null,
+      freeDeliveryApplied: false,
+      deliveryCharge: 0,
+      amountForFreeDelivery: null,
       message: 'Currently unavailable at your location.'
     };
   }
 
-  const estimatedDelivery = dbPincode?.estimatedDelivery || getEstimatedDeliveryForDistance(minDistance);
+  const activeZone = dbPincode?.zone && dbPincode.zone.isActive !== false ? dbPincode.zone : null;
+
+  // Priority 1: Pincode-specific deliveryCharge
+  // Priority 2: Assigned DeliveryZone deliveryCharge
+  // Priority 3: Global DeliverySettings defaultDeliveryCharge
+  const pincodeCharge = toNonNegativeNumberOrNull(dbPincode?.deliveryCharge);
+  const zoneCharge = toNonNegativeNumberOrNull(activeZone?.deliveryCharge);
+  const globalCharge = toNonNegativeNumberOrNull(settings?.defaultDeliveryCharge) ?? 0;
+  const baseDeliveryCharge =
+    pincodeCharge !== null
+      ? pincodeCharge
+      : zoneCharge !== null
+        ? zoneCharge
+        : globalCharge;
+
+  // Priority 1: Pincode-specific freeDeliveryMinOrder
+  // Priority 2: Assigned DeliveryZone freeDeliveryMinOrder
+  // Priority 3: Global DeliverySettings freeDeliveryMinOrder
+  const pincodeFreeMin = toNonNegativeNumberOrNull(dbPincode?.freeDeliveryMinOrder);
+  const zoneFreeMin = toNonNegativeNumberOrNull(activeZone?.freeDeliveryMinOrder);
+  const globalFreeMin = toNonNegativeNumberOrNull(settings?.freeDeliveryMinOrder);
+  const freeDeliveryMinOrder =
+    pincodeFreeMin !== null
+      ? pincodeFreeMin
+      : zoneFreeMin !== null
+        ? zoneFreeMin
+        : globalFreeMin;
+
+  // Free delivery eligibility based on product subtotal before coupon discounts & excluding delivery charges
+  const freeDeliveryApplied =
+    freeDeliveryMinOrder !== null && normalizedSubtotal >= freeDeliveryMinOrder;
+  const deliveryCharge = freeDeliveryApplied ? 0 : baseDeliveryCharge;
+  const amountForFreeDelivery =
+    freeDeliveryMinOrder !== null && !freeDeliveryApplied
+      ? Math.max(0, Math.round((freeDeliveryMinOrder - normalizedSubtotal) * 100) / 100)
+      : 0;
+
+  const estimatedDelivery =
+    dbPincode?.estimatedDelivery ||
+    activeZone?.estimatedDelivery ||
+    (Number.isFinite(minDistance) ? getEstimatedDeliveryForDistance(minDistance) : settings.defaultEstimatedDelivery) ||
+    'Delivery in 2–5 days';
+
+  const fallbackHubName = nearest?.name || warehouses[0]?.name || 'Bengaluru Central Hub';
+  const distanceLabel = Number.isFinite(minDistance) ? ` (~${minDistance} km)` : '';
+
   return {
     serviceable: true,
-    pincode,
-    city: city || nearest.city,
-    state: state || nearest.state,
-    distanceKm: minDistance,
-    warehouseName: nearest.name,
+    pincode: cleanPincode,
+    city: city || nearest?.city || '',
+    state: state || nearest?.state || '',
+    distanceKm: Number.isFinite(minDistance) ? minDistance : null,
+    warehouseName: fallbackHubName,
     estimatedDelivery,
-    deliveryMessage: dbPincode?.deliveryMessage || `Dispatched from ${nearest.name} (~${minDistance} km)`
+    deliveryMessage: dbPincode?.deliveryMessage || `Dispatched from ${fallbackHubName}${distanceLabel}`,
+    zoneId: activeZone?._id ? String(activeZone._id) : null,
+    zoneName: activeZone?.name || '',
+    baseDeliveryCharge,
+    freeDeliveryMinOrder,
+    freeDeliveryApplied,
+    deliveryCharge,
+    amountForFreeDelivery
   };
+};
+
+export const calculateDeliveryForPincode = async pincode => {
+  return calculateDeliveryQuote({ pincode, subtotal: 0 });
 };

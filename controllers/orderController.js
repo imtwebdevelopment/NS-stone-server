@@ -7,6 +7,7 @@ import Product from '../models/Product.js';
 import { withOriginalPrice } from '../utils/productPricing.js';
 import { isValidStockQuantity } from '../utils/productStock.js';
 import { changeProductStock, runWithInventoryTransaction } from '../services/inventoryService.js';
+import { calculateDeliveryQuote } from '../services/deliveryService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -179,6 +180,7 @@ export const createOrder = async (req, res) => {
       itemsPrice,
       shippingPrice = 0,
       discountAmount = 0,
+      couponCode = '',
       totalPrice
     } = req.body;
 
@@ -252,11 +254,38 @@ export const createOrder = async (req, res) => {
         (sum, item) => sum + item.price * item.quantity,
         0
       );
-      const finalShipping = orderLines.reduce(
-        (sum, line) => sum + (Math.max(0, Number(line.deliveryCharge) || 0) * line.quantity),
-        0
-      );
-      const finalDiscount = Math.min(requestedDiscount, computedItemsPrice);
+
+      // Independently validate pincode, serviceability, and location-based delivery charge on backend
+      const deliveryQuote = await calculateDeliveryQuote({
+        pincode: shippingAddress?.pincode,
+        subtotal: computedItemsPrice
+      });
+      if (!deliveryQuote.serviceable) {
+        throw createHttpError(
+          deliveryQuote.message || 'Delivery is currently unavailable at the selected pincode.',
+          400
+        );
+      }
+      const finalShipping = Math.max(0, Number(deliveryQuote.deliveryCharge) || 0);
+
+      // Independently validate coupon discount if couponCode is supplied
+      const cleanCoupon = String(couponCode || '').trim().toUpperCase();
+      const couponRules = {
+        STONE10: { discountPercent: 10, minOrder: 999, maxDiscount: 1000 },
+        WELCOME100: { discountFlat: 100, minOrder: 1499 },
+        PREMIUM15: { discountPercent: 15, minOrder: 4999, maxDiscount: 2500 }
+      };
+      let finalDiscount = 0;
+      if (cleanCoupon && couponRules[cleanCoupon]) {
+        const rule = couponRules[cleanCoupon];
+        if (computedItemsPrice >= rule.minOrder) {
+          finalDiscount = rule.discountPercent
+            ? Math.min(Math.round((computedItemsPrice * rule.discountPercent) / 100), rule.maxDiscount || Infinity)
+            : (rule.discountFlat || 0);
+        }
+      } else {
+        finalDiscount = Math.min(requestedDiscount, computedItemsPrice);
+      }
 
       return {
         stockChanges,
@@ -274,7 +303,15 @@ export const createOrder = async (req, res) => {
           itemsPrice: computedItemsPrice,
           shippingPrice: finalShipping,
           discountAmount: finalDiscount,
+          couponCode: cleanCoupon,
           totalPrice: Math.max(0, computedItemsPrice + finalShipping - finalDiscount),
+          deliveryDetails: {
+            zoneName: deliveryQuote.zoneName || '',
+            baseDeliveryCharge: deliveryQuote.baseDeliveryCharge || 0,
+            freeDeliveryApplied: Boolean(deliveryQuote.freeDeliveryApplied),
+            freeDeliveryMinOrder: deliveryQuote.freeDeliveryMinOrder ?? null,
+            estimatedDelivery: deliveryQuote.estimatedDelivery || ''
+          },
           orderStatus: 'Order Placed',
           statusHistory: [
             {
