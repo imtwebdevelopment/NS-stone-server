@@ -411,7 +411,7 @@ export const getProducts = async (req, res) => {
             .populate('brandRef', 'name slug');
         } else if (isAdminList) {
           productQuery
-            .select('name slug sku category categoryRef brand brandRef isActive stock price originalPrice discountPrice discountPercentage deliveryCharge createdAt variants.name')
+            .select('name slug sku category categoryRef brand brandRef isActive stock price originalPrice discountPrice discountPercentage deliveryCharge image primaryImage createdAt variants.name')
             .populate('categoryRef', 'name slug')
             .populate('brandRef', 'name slug');
         } else {
