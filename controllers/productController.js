@@ -465,9 +465,11 @@ export const getProducts = async (req, res) => {
                 originalPrice: obj.originalPrice,
                 discountPrice: obj.discountPrice,
                 discountPercentage: obj.discountPercentage,
+                deliveryCharge: obj.deliveryCharge ?? 0,
                 createdAt: obj.createdAt,
                 variants: obj.variants,
-                image: ''
+                image: obj.image || obj.primaryImage || '',
+                primaryImage: obj.primaryImage || obj.image || ''
               };
             }
             const categoryImage = product.categoryRef?._id
