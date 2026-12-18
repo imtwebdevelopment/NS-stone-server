@@ -5,12 +5,6 @@ import mongoose from 'mongoose';
 import Brand from '../models/Brand.js';
 import Product from '../models/Product.js';
 import Category from '../models/Category.js';
-import {
-  getCachedJson,
-  invalidateCatalogCache,
-  sendCachedJson,
-  setCachedJson
-} from '../utils/catalogCache.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -104,17 +98,6 @@ export const getBrands = async (req, res) => {
     if (activeOnly !== 'false') filter.isActive = { $ne: false };
 
     if (Brand.db?.readyState === 1) {
-      const isPublicCacheable = activeOnly !== 'false';
-      const brandCacheKey = isPublicCacheable
-        ? `brands:public:${String(category || 'all').trim().toLowerCase()}`
-        : null;
-      if (brandCacheKey) {
-        const cached = getCachedJson(brandCacheKey);
-        if (cached) {
-          return sendCachedJson(req, res, cached);
-        }
-      }
-
       if (category) {
         const categoryDoc = await Category.findOne({
           $or: [
@@ -122,16 +105,11 @@ export const getBrands = async (req, res) => {
             { name: { $regex: `^${cleanName(category).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } },
             ...(category.match(/^[0-9a-fA-F]{24}$/) ? [{ _id: category }] : [])
           ]
-        }).lean();
-        if (!categoryDoc) {
-          if (brandCacheKey) {
-            return sendCachedJson(req, res, setCachedJson(brandCacheKey, []));
-          }
-          return res.json([]);
-        }
+        });
+        if (!categoryDoc) return res.json([]);
         filter.categories = categoryDoc._id;
       }
-      const brands = await Brand.find(filter).populate('categories', 'name slug').sort({ name: 1 }).lean();
+      const brands = await Brand.find(filter).populate('categories', 'name slug').sort({ name: 1 });
       const productCounts = await Product.aggregate([
         {
           $group: {
@@ -154,14 +132,11 @@ export const getBrands = async (req, res) => {
         });
       });
       const result = brands.map(brand => ({
-        ...brand,
+        ...brand.toObject(),
         categories: (brand.categories || []).map(item => item.slug),
         categoryDetails: brand.categories || [],
         productCount: productCountByBrand.get(String(brand._id)) || 0
       }));
-      if (brandCacheKey) {
-        return sendCachedJson(req, res, setCachedJson(brandCacheKey, result));
-      }
       return res.json(result);
     }
 
@@ -226,7 +201,6 @@ export const createBrand = async (req, res) => {
         categories: resolvedCategories.map(category => category._id),
         isActive: isActive !== false
       });
-      invalidateCatalogCache();
       return res.status(201).json(await serializeBrand(brand));
     }
 
@@ -352,7 +326,6 @@ export const updateBrand = async (req, res) => {
       } finally {
         await session.endSession();
       }
-      invalidateCatalogCache();
       return res.json(await serializeBrand(updated));
     }
 
@@ -437,7 +410,6 @@ export const deleteBrand = async (req, res) => {
       } finally {
         await session.endSession();
       }
-      invalidateCatalogCache();
       return res.json({ message: 'Brand deleted successfully' });
     }
 
@@ -497,7 +469,6 @@ export const uploadBrandImage = async (req, res) => {
     const logoUrl = `/api/brands/${brand._id}/image?v=${Date.now()}`;
     brand.logo = logoUrl;
     await brand.save();
-    invalidateCatalogCache();
 
     return res.json({ message: 'Brand image uploaded', logo: logoUrl, brand });
   } catch (err) {
@@ -533,7 +504,6 @@ export const deleteBrandImage = async (req, res) => {
     await BrandImage.deleteOne({ brandId: brand._id });
     brand.logo = '';
     await brand.save();
-    invalidateCatalogCache();
 
     return res.json({ message: 'Brand image removed', brand });
   } catch (err) {

@@ -18,9 +18,6 @@ import enquiryRoutes from './routes/enquiryRoutes.js';
 import customerRoutes from './routes/customerRoutes.js';
 import pincodeRoutes from './routes/pincodeRoutes.js';
 import { seedAdmin } from './controllers/authController.js';
-import { getFeaturedProducts, getProducts } from './controllers/productController.js';
-import { getCategories } from './controllers/categoryController.js';
-import { getBrands } from './controllers/brandController.js';
 
 dotenv.config({ path: fileURLToPath(new URL('./.env', import.meta.url)) });
 
@@ -89,35 +86,9 @@ if (process.env.NODE_ENV !== 'production') {
   });
 }
 
-const warmCatalogCache = async () => {
-  const noopRes = () => {
-    const res = {
-      setHeader: () => res,
-      set: () => res,
-      status: () => res,
-      json: () => res,
-      send: () => res,
-      end: () => res
-    };
-    return res;
-  };
-  const baseReq = (query = {}) => ({ query, headers: { 'accept-encoding': 'gzip' } });
-  await Promise.allSettled([
-    getFeaturedProducts(baseReq(), noopRes()),
-    getProducts(baseReq({ limit: '500', fields: 'summary' }), noopRes()),
-    getProducts(baseReq({ limit: '50', fields: 'card' }), noopRes()),
-    getCategories(baseReq(), noopRes()),
-    getBrands(baseReq(), noopRes())
-  ]);
-  console.log('[Cache] Public catalog cache warmed.');
-};
-
 // Connect to MongoDB
 connectDB().then(connected => {
-  if (connected) {
-    seedAdmin();
-    warmCatalogCache().catch(err => console.warn('[Cache] Warmup warning:', err.message));
-  }
+  if (connected) seedAdmin();
 }).catch(error => {
   console.error(`[DB] Startup initialization failed: ${error.message}`);
   server.close(() => process.exit(1));

@@ -4,7 +4,6 @@ import {
   getCategoryFilters,
   getProductsByCategory,
   getFeaturedProducts,
-  getProductImage,
   getProductById,
   getAdminProductById,
   createProduct,
@@ -24,15 +23,6 @@ const noStore = (_req, res, next) => {
   next();
 };
 
-const catalogCacheControl = (req, res, next) => {
-  if (req.query.activeOnly === 'false' || req.query.fields === 'admin') {
-    res.set('Cache-Control', 'no-store');
-  } else {
-    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-  }
-  next();
-};
-
 const adminAwareProductList = handler => (req, res, next) => {
   if (req.query.activeOnly !== 'false' && req.query.fields !== 'admin') {
     return handler(req, res, next);
@@ -42,13 +32,12 @@ const adminAwareProductList = handler => (req, res, next) => {
   );
 };
 
-router.get('/', catalogCacheControl, adminAwareProductList(getProducts));
-router.get('/filters', catalogCacheControl, getCategoryFilters);
-router.get('/category/:category', catalogCacheControl, adminAwareProductList(getProductsByCategory));
-router.get('/featured', catalogCacheControl, getFeaturedProducts);
+router.get('/', noStore, adminAwareProductList(getProducts));
+router.get('/filters', noStore, getCategoryFilters);
+router.get('/category/:category', noStore, adminAwareProductList(getProductsByCategory));
+router.get('/featured', noStore, getFeaturedProducts);
 router.get('/admin/:id', noStore, protect, adminOnly, getAdminProductById);
-router.get('/:id/image', getProductImage);
-router.get('/:id', catalogCacheControl, getProductById);
+router.get('/:id', noStore, getProductById);
 
 // Admin endpoints
 router.post('/', protect, adminOnly, createProduct);
