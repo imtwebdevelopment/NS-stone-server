@@ -129,6 +129,7 @@ const loadOrderProducts = async (lines, session) => Promise.all(lines.map(async 
     productName: product.name,
     image: resolveVariantImageSrc(matchedVariant?.image) || product.primaryImage || product.image || product.productImages?.[0] || '',
     price,
+    deliveryCharge: Math.max(0, Number(product.deliveryCharge) || 0),
     availableStock: effectiveStock,
     size: variantLabel,
     variantId: matchedVariant?._id ? String(matchedVariant._id) : '',
@@ -251,7 +252,10 @@ export const createOrder = async (req, res) => {
         (sum, item) => sum + item.price * item.quantity,
         0
       );
-      const finalShipping = computedItemsPrice > 1999 ? 0 : requestedShipping;
+      const finalShipping = orderLines.reduce(
+        (sum, line) => sum + (Math.max(0, Number(line.deliveryCharge) || 0) * line.quantity),
+        0
+      );
       const finalDiscount = Math.min(requestedDiscount, computedItemsPrice);
 
       return {

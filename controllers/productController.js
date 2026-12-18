@@ -66,6 +66,17 @@ const productLookup = id => ({
   ]
 });
 
+const parseDeliveryCharge = value => {
+  if (value === undefined || value === null || value === '') return 0;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    const error = new Error('Delivery charge must be a non-negative number');
+    error.status = 400;
+    throw error;
+  }
+  return Math.round(parsed * 100) / 100;
+};
+
 const cleanName = value => String(value || '').replace(/\s+/g, ' ').trim();
 const slugify = value => cleanName(value).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
@@ -395,12 +406,12 @@ export const getProducts = async (req, res) => {
             .populate('brandRef', 'name slug');
         } else if (isCard) {
           productQuery
-            .select('name slug sku category categoryRef brand brandRef isActive shortDescription price originalPrice discountPrice discountPercentage stock image rating reviewsCount isBestSeller')
+            .select('name slug sku category categoryRef brand brandRef isActive shortDescription price originalPrice discountPrice discountPercentage deliveryCharge stock image rating reviewsCount isBestSeller')
             .populate('categoryRef', 'name slug')
             .populate('brandRef', 'name slug');
         } else if (isAdminList) {
           productQuery
-            .select('name slug sku category categoryRef brand brandRef isActive stock price originalPrice discountPrice discountPercentage createdAt variants.name')
+            .select('name slug sku category categoryRef brand brandRef isActive stock price originalPrice discountPrice discountPercentage deliveryCharge createdAt variants.name')
             .populate('categoryRef', 'name slug')
             .populate('brandRef', 'name slug');
         } else {
@@ -729,6 +740,7 @@ export const createProduct = async (req, res) => {
       price: pricing.originalPrice,
       mrp: optionalNumber(body.mrp, 'MRP') ?? (pricing.discountPrice ? pricing.originalPrice : null),
       discount: pricing.discountPercentage ?? 0,
+      deliveryCharge: parseDeliveryCharge(body.deliveryCharge),
       stock,
       size: body.size || '',
       weight: body.weight || '',
@@ -945,6 +957,9 @@ export const updateProduct = async (req, res) => {
         if (body.mrp !== undefined) prod.mrp = optionalNumber(body.mrp, 'MRP');
         else if (prod.discountPrice) prod.mrp = prod.price;
         prod.discount = discountPercentage ?? 0;
+        if (body.deliveryCharge !== undefined) {
+          prod.deliveryCharge = parseDeliveryCharge(body.deliveryCharge);
+        }
         if (body.stock !== undefined) prod.stock = parseStockQuantity(body.stock);
         if (body.inStock !== undefined) prod.inStock = body.inStock === true;
         else if (body.stock !== undefined) prod.inStock = prod.stock === null ? null : prod.stock > 0;

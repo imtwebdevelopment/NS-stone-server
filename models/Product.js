@@ -92,6 +92,7 @@ const productSchema = new mongoose.Schema(
     discountPercentage: { type: Number, min: 0, max: 100, default: null },
     mrp: { type: Number, min: 0, default: null },
     discount: { type: Number, default: 0 },
+    deliveryCharge: { type: Number, min: 0, default: 0 },
     stock: { type: Number, min: 0, validate: Number.isInteger, default: 50 },
     size: { type: String, default: '' },
     weight: { type: String, default: '' },
