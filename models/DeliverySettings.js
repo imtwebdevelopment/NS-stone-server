@@ -4,7 +4,7 @@ const deliverySettingsSchema = new mongoose.Schema(
   {
     key: { type: String, required: true, unique: true, default: 'default' },
     defaultDeliveryCharge: { type: Number, min: 0, default: 150 },
-    freeDeliveryMinOrder: { type: Number, min: 0, default: 1999 },
+    freeDeliveryMinOrder: { type: Number, min: 0, default: null },
     defaultEstimatedDelivery: { type: String, default: 'Delivery in 2–5 days', trim: true },
     allowUnlistedPincodes: { type: Boolean, default: true }
   },

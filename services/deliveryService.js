@@ -320,15 +320,20 @@ export const calculateDeliveryQuote = async ({ pincode, subtotal = 0 } = {}) => 
   // Priority 1: Pincode-specific freeDeliveryMinOrder
   // Priority 2: Assigned DeliveryZone freeDeliveryMinOrder
   // Priority 3: Global DeliverySettings freeDeliveryMinOrder
+  // Note: 0 or null disables free delivery minimum so baseDeliveryCharge applies
   const pincodeFreeMin = toNonNegativeNumberOrNull(dbPincode?.freeDeliveryMinOrder);
   const zoneFreeMin = toNonNegativeNumberOrNull(activeZone?.freeDeliveryMinOrder);
   const globalFreeMin = toNonNegativeNumberOrNull(settings?.freeDeliveryMinOrder);
-  const freeDeliveryMinOrder =
+  const rawFreeDeliveryMinOrder =
     pincodeFreeMin !== null
       ? pincodeFreeMin
       : zoneFreeMin !== null
         ? zoneFreeMin
         : globalFreeMin;
+  const freeDeliveryMinOrder =
+    rawFreeDeliveryMinOrder !== null && rawFreeDeliveryMinOrder > 0
+      ? rawFreeDeliveryMinOrder
+      : null;
 
   // Free delivery eligibility based on product subtotal before coupon discounts & excluding delivery charges
   const freeDeliveryApplied =
