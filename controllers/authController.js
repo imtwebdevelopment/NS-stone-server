@@ -102,6 +102,7 @@ export const registerUser = async (req, res) => {
         name: user.name,
         email: user.email,
         phone: user.phone,
+        profileImage: user.profileImage || '',
         role: user.role,
         addresses: user.addresses || [],
         token: generateToken(user._id, user.role, user.email)
@@ -163,6 +164,7 @@ export const loginUser = async (req, res) => {
           name: user.name,
           email: user.email,
           phone: user.phone,
+          profileImage: user.profileImage || '',
           role: user.role,
           addresses: user.addresses || [],
           wishlist: user.wishlist || [],
@@ -182,6 +184,7 @@ export const loginUser = async (req, res) => {
         name: user.name,
         email: user.email,
         phone: user.phone,
+        profileImage: user.profileImage || '',
         role: user.role,
         addresses: user.addresses || [],
         wishlist: user.wishlist || [],
@@ -221,7 +224,7 @@ export const getUserProfile = async (req, res) => {
 // @route   PUT /api/auth/profile
 export const updateUserProfile = async (req, res) => {
   try {
-    const { name, phone, addresses, wishlist } = req.body;
+    const { name, phone, addresses, wishlist, profileImage } = req.body;
 
     if (User.db?.readyState === 1) {
       const user = await User.findById(req.user.id);
@@ -230,12 +233,14 @@ export const updateUserProfile = async (req, res) => {
         if (phone) user.phone = phone;
         if (addresses) user.addresses = addresses;
         if (wishlist) user.wishlist = wishlist;
+        if (profileImage !== undefined) user.profileImage = profileImage;
         const updated = await user.save();
         return res.json({
           _id: updated._id,
           name: updated.name,
           email: updated.email,
           phone: updated.phone,
+          profileImage: updated.profileImage || '',
           role: updated.role,
           addresses: updated.addresses,
           wishlist: updated.wishlist
@@ -250,6 +255,7 @@ export const updateUserProfile = async (req, res) => {
       if (phone) localUsers[idx].phone = phone;
       if (addresses) localUsers[idx].addresses = addresses;
       if (wishlist) localUsers[idx].wishlist = wishlist;
+      if (profileImage !== undefined) localUsers[idx].profileImage = profileImage;
       saveLocalUsers(localUsers);
 
       const { password, ...userData } = localUsers[idx];
