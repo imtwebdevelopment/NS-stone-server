@@ -845,3 +845,25 @@ export const markOrdersAsRead = async (req, res) => {
     return res.status(500).json({ message: 'Failed to mark orders as read', error: err.message });
   }
 };
+
+// @desc    Delete an order by ID or orderNumber
+// @route   DELETE /api/orders/:id
+// @access  Private/Admin
+export const deleteOrder = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const query = mongoose.isValidObjectId(id)
+      ? { _id: id }
+      : { orderNumber: id };
+
+    const order = await Order.findOne(query);
+    if (!order) {
+      return res.status(404).json({ message: 'Order not found' });
+    }
+
+    await Order.deleteOne({ _id: order._id });
+    return res.json({ message: 'Order deleted successfully', deletedId: order._id });
+  } catch (error) {
+    return res.status(error.status || 500).json({ message: error.message || 'Error deleting order' });
+  }
+};

@@ -8,7 +8,8 @@ import {
   updateOrderStatus,
   cancelMyOrder,
   getUnreadOrderCount,
-  markOrdersAsRead
+  markOrdersAsRead,
+  deleteOrder
 } from '../controllers/orderController.js';
 import { protect, optionalProtect, adminOnly } from '../middleware/authMiddleware.js';
 
@@ -25,5 +26,6 @@ router.get('/:id', getOrderById);
 // Admin routes
 router.get('/', protect, adminOnly, getAllOrders);
 router.put('/:id/status', protect, adminOnly, updateOrderStatus);
+router.delete('/:id', protect, adminOnly, deleteOrder);
 
 export default router;
