@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url';
 import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import Product from '../models/Product.js';
+import { invalidateCatalogCache } from '../utils/catalogCache.js';
 import { withOriginalPrice } from '../utils/productPricing.js';
 import { isValidStockQuantity } from '../utils/productStock.js';
 import { changeProductStock, runWithInventoryTransaction } from '../services/inventoryService.js';
@@ -311,6 +312,7 @@ export const createOrder = async (req, res) => {
       createOrderWithSession,
       createOrderWithRollback
     );
+    invalidateCatalogCache();
     return res.status(201).json(order);
   } catch (error) {
     if (error?.code === 11000) {
@@ -669,6 +671,7 @@ export const cancelMyOrder = async (req, res) => {
       reason: String(reason).trim(),
       adminUser: null
     });
+    invalidateCatalogCache();
 
     return res.json(cancelledOrder);
   } catch (error) {
@@ -713,6 +716,7 @@ export const updateOrderStatus = async (req, res) => {
         adminUser: req.user,
         trackingNumber
       });
+      invalidateCatalogCache();
       return res.json(cancelledOrder);
     }
 

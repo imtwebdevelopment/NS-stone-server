@@ -8,6 +8,16 @@ import Brand from '../models/Brand.js';
 import { optionalNumber, parseProductPricing, withOriginalPrice } from '../utils/productPricing.js';
 import { INITIAL_PRODUCT_STOCK, parseStockQuantity } from '../utils/productStock.js';
 import { isProductListIndexReady } from '../config/db.js';
+import {
+  buildProductListCacheKey,
+  getCachedImage,
+  getCachedJson,
+  invalidateCatalogCache,
+  sendCachedImage,
+  sendCachedJson,
+  setCachedImage,
+  setCachedJson
+} from '../utils/catalogCache.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -170,6 +180,34 @@ const parseShippingReturns = val => {
 // @route   GET /api/products
 // @desc    Get dynamic category filters aggregated from product variants
 // @route   GET /api/products/filters?category=...
+const DATA_URI_SENTINEL = '__DATA_URI__';
+const DATA_URI_IMAGE_EXPR = {
+  $let: {
+    vars: { img: { $ifNull: ['$image', { $ifNull: ['$primaryImage', ''] }] } },
+    in: {
+      $cond: {
+        if: { $eq: [{ $substrBytes: ['$$img', 0, 5] }, 'data:'] },
+        then: DATA_URI_SENTINEL,
+        else: '$$img'
+      }
+    }
+  }
+};
+
+const resolveCardImage = (product, rawImage) => {
+  if (rawImage === DATA_URI_SENTINEL) {
+    const version = product.updatedAt ? `?v=${new Date(product.updatedAt).getTime()}` : '';
+    return `/api/products/${product._id}/image${version}`;
+  }
+  if (rawImage) return rawImage;
+  return product.categoryRef?._id ? `/api/categories/${product.categoryRef._id}/image` : '';
+};
+
+const clearProductCaches = () => {
+  inactiveRefsCache.expiresAt = 0;
+  invalidateCatalogCache();
+};
+
 export const getCategoryFilters = async (req, res) => {
   try {
     if (!requireDatabase(res)) return;
@@ -177,6 +215,12 @@ export const getCategoryFilters = async (req, res) => {
 
     if (Product.db?.readyState !== 1) {
       return res.json({ brands: [], attributes: [] });
+    }
+
+    const filterCacheKey = `products:filters:${String(category || 'all').trim().toLowerCase()}`;
+    const cached = getCachedJson(filterCacheKey);
+    if (cached) {
+      return sendCachedJson(req, res, cached);
     }
 
     const match = { isActive: { $ne: false } };
@@ -235,7 +279,9 @@ export const getCategoryFilters = async (req, res) => {
         values: a.values.filter(Boolean).sort((x, y) => x.localeCompare(y, undefined, { numeric: true }))
       }));
 
-    res.json({ brands, attributes });
+    const payload = { brands, attributes };
+    const entry = setCachedJson(filterCacheKey, payload);
+    return sendCachedJson(req, res, entry);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -279,6 +325,15 @@ export const getProducts = async (req, res) => {
     // Try MongoDB if connected
     if (Product.db?.readyState === 1) {
       try {
+        const isPublicCacheable = activeOnly !== 'false' && fields !== 'admin';
+        const listCacheKey = isPublicCacheable ? buildProductListCacheKey(req.query) : null;
+        if (listCacheKey) {
+          const cached = getCachedJson(listCacheKey);
+          if (cached) {
+            return sendCachedJson(req, res, cached);
+          }
+        }
+
         const query = {};
 
         if (activeOnly !== 'false') {
@@ -395,7 +450,27 @@ export const getProducts = async (req, res) => {
             .populate('brandRef', 'name slug');
         } else if (isCard) {
           productQuery
-            .select('name slug sku category categoryRef brand brandRef isActive shortDescription price originalPrice discountPrice discountPercentage stock image rating reviewsCount isBestSeller')
+            .select({
+              name: 1,
+              slug: 1,
+              sku: 1,
+              category: 1,
+              categoryRef: 1,
+              brand: 1,
+              brandRef: 1,
+              isActive: 1,
+              shortDescription: 1,
+              price: 1,
+              originalPrice: 1,
+              discountPrice: 1,
+              discountPercentage: 1,
+              stock: 1,
+              rating: 1,
+              reviewsCount: 1,
+              isBestSeller: 1,
+              updatedAt: 1,
+              image: DATA_URI_IMAGE_EXPR
+            })
             .populate('categoryRef', 'name slug')
             .populate('brandRef', 'name slug');
         } else if (isAdminList) {
@@ -418,7 +493,7 @@ export const getProducts = async (req, res) => {
             .lean()
         ]);
 
-        return res.json({
+        const responsePayload = {
           products: dbProducts.map(product => {
             if (isSummary) {
               return {
@@ -459,12 +534,9 @@ export const getProducts = async (req, res) => {
                 image: ''
               };
             }
-            const categoryImage = product.categoryRef?._id
-              ? `/api/categories/${product.categoryRef._id}/image`
-              : '';
             return {
               ...obj,
-              image: obj.image || categoryImage,
+              image: isCard ? resolveCardImage(product, obj.image) : (obj.image || (product.categoryRef?._id ? `/api/categories/${product.categoryRef._id}/image` : '')),
               categoryName: product.categoryRef?.name || product.category,
               brandName: product.brandRef?.name || product.brand
             };
@@ -472,7 +544,13 @@ export const getProducts = async (req, res) => {
           total,
           page: pageNum,
           pages: Math.ceil(total / limitNum) || 1
-        });
+        };
+
+        if (listCacheKey) {
+          const entry = setCachedJson(listCacheKey, responsePayload);
+          return sendCachedJson(req, res, entry);
+        }
+        return res.json(responsePayload);
       } catch (err) {
         return res.status(500).json({ message: err.message });
       }
@@ -560,22 +638,56 @@ export const getFeaturedProducts = async (req, res) => {
   try {
     if (!requireDatabase(res)) return;
     if (Product.db?.readyState === 1) {
+      const featuredCacheKey = 'products:featured';
+      const cached = getCachedJson(featuredCacheKey);
+      if (cached) {
+        return sendCachedJson(req, res, cached);
+      }
+
       const prods = await Product.find({
         isBestSeller: true,
         isActive: { $ne: false }
-      }).populate('categoryRef', 'name slug image isActive').populate('brandRef', 'name slug isActive').limit(8);
+      })
+        .select({
+          name: 1,
+          slug: 1,
+          sku: 1,
+          category: 1,
+          categoryRef: 1,
+          brand: 1,
+          brandRef: 1,
+          isActive: 1,
+          shortDescription: 1,
+          price: 1,
+          originalPrice: 1,
+          discountPrice: 1,
+          discountPercentage: 1,
+          stock: 1,
+          rating: 1,
+          reviewsCount: 1,
+          isBestSeller: 1,
+          updatedAt: 1,
+          image: DATA_URI_IMAGE_EXPR
+        })
+        .populate('categoryRef', 'name slug isActive')
+        .populate('brandRef', 'name slug isActive')
+        .limit(8)
+        .lean();
 
-      return res.json(prods.filter(product =>
+      const payload = prods.filter(product =>
         product.categoryRef?.isActive !== false && product.brandRef?.isActive !== false
       ).map(product => {
-        const obj = withOriginalPrice(product.toObject());
+        const obj = withOriginalPrice(product);
         return {
           ...obj,
-          image: obj.image || product.categoryRef?.image || '',
+          image: resolveCardImage(product, obj.image),
           categoryName: product.categoryRef?.name || product.category,
           brandName: product.brandRef?.name || product.brand
         };
-      }));
+      });
+
+      const entry = setCachedJson(featuredCacheKey, payload);
+      return sendCachedJson(req, res, entry);
     }
 
     const local = getLocalProducts().filter(p => p.isActive !== false);
@@ -583,6 +695,53 @@ export const getFeaturedProducts = async (req, res) => {
     res.json(featured.map(withOriginalPrice));
   } catch (error) {
     res.status(500).json({ message: error.message });
+  }
+};
+
+// @desc    Serve decoded product primary image binary or redirect to image/category URL
+// @route   GET /api/products/:id/image
+export const getProductImage = async (req, res) => {
+  try {
+    if (!requireDatabase(res)) return;
+    const { id } = req.params;
+    const imageCacheKey = `product:${id}`;
+    const cached = getCachedImage(imageCacheKey);
+    if (cached) {
+      return sendCachedImage(req, res, cached);
+    }
+
+    if (Product.db?.readyState === 1) {
+      const prod = await Product.findOne(productLookup(id))
+        .select('image primaryImage productImages categoryRef')
+        .lean();
+      if (!prod) {
+        return res.status(404).json({ message: 'Product image not found' });
+      }
+      const rawImage = prod.image || prod.primaryImage || prod.productImages?.[0] || '';
+      const imageMatch = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(rawImage);
+      if (imageMatch) {
+        const entry = setCachedImage(imageCacheKey, {
+          contentType: imageMatch[1],
+          buffer: Buffer.from(imageMatch[2], 'base64')
+        });
+        return sendCachedImage(req, res, entry);
+      }
+      if (rawImage) {
+        const entry = setCachedImage(imageCacheKey, { redirectUrl: rawImage });
+        return sendCachedImage(req, res, entry);
+      }
+      if (prod.categoryRef) {
+        const entry = setCachedImage(imageCacheKey, {
+          redirectUrl: `/api/categories/${prod.categoryRef}/image`
+        });
+        return sendCachedImage(req, res, entry);
+      }
+      return res.status(404).json({ message: 'Product image not found' });
+    }
+
+    return res.status(404).json({ message: 'Product image not found' });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
   }
 };
 
@@ -775,6 +934,7 @@ export const createProduct = async (req, res) => {
         candidateSlug = `${baseSlug}-${suffix++}`;
       }
       const prod = await Product.create({ ...product, slug: candidateSlug });
+      clearProductCaches();
       return res.status(201).json(prod);
     }
 
@@ -952,6 +1112,7 @@ export const updateProduct = async (req, res) => {
         const duplicateSlug = await Product.exists({ _id: { $ne: prod._id }, slug: prod.slug });
         if (duplicateSlug) prod.slug = `${prod.slug}-${String(prod._id).slice(-6)}`;
         const updated = await prod.save();
+        clearProductCaches();
         return res.json(updated);
       }
       return res.status(404).json({ message: 'Product not found' });
@@ -1064,6 +1225,7 @@ export const updateProductPrice = async (req, res) => {
       }
     }, { new: true, runValidators: true });
 
+    clearProductCaches();
     return res.json(withOriginalPrice(updated.toObject()));
   } catch (error) {
     return res.status(error.status || 500).json({ message: error.message });
@@ -1080,6 +1242,7 @@ export const updateProductStock = async (req, res) => {
       { new: true, runValidators: true }
     );
     if (!product) return res.status(404).json({ message: 'Product not found' });
+    clearProductCaches();
     return res.json(withOriginalPrice(product.toObject()));
   } catch (error) {
     return res.status(error.status || 500).json({ message: error.message });
@@ -1172,6 +1335,10 @@ export const bulkUpdateProductsPricingStock = async (req, res) => {
       });
     }
 
+    if (updatedProducts.length > 0) {
+      clearProductCaches();
+    }
+
     return res.json({
       updatedCount: updatedProducts.length,
       products: updatedProducts,
@@ -1217,6 +1384,7 @@ export const updateProductDescription = async (req, res) => {
     );
     if (!updated) return res.status(404).json({ message: 'Product not found' });
 
+    clearProductCaches();
     return res.json(withOriginalPrice(updated.toObject()));
   } catch (error) {
     return res.status(error.status || 500).json({ message: error.message });
@@ -1239,6 +1407,7 @@ export const deleteProduct = async (req, res) => {
         ]
       });
       if (!result.deletedCount) return res.status(404).json({ message: 'Product not found' });
+      clearProductCaches();
       return res.json({ message: 'Product deleted successfully' });
     }
 

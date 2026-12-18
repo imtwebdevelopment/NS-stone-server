@@ -9,6 +9,7 @@ import Brand from '../models/Brand.js';
 import Product from '../models/Product.js';
 import { parseWebsiteWorkbook } from '../utils/websiteWorkbookParser.js';
 import { INITIAL_PRODUCT_STOCK } from '../utils/productStock.js';
+import { invalidateCatalogCache } from '../utils/catalogCache.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -347,6 +348,7 @@ export const confirmCatalogImport = async (req, res) => {
         });
       }
       const result = await replaceCatalog(parsed, mappingDecisions);
+      invalidateCatalogCache();
       return res.json({
         success: true,
         imported: result.imported,

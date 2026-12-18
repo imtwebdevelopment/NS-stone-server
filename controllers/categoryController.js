@@ -5,6 +5,15 @@ import mongoose from 'mongoose';
 import Category from '../models/Category.js';
 import Brand from '../models/Brand.js';
 import Product from '../models/Product.js';
+import {
+  getCachedImage,
+  getCachedJson,
+  invalidateCatalogCache,
+  sendCachedImage,
+  sendCachedJson,
+  setCachedImage,
+  setCachedJson
+} from '../utils/catalogCache.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -53,6 +62,13 @@ export const getCategories = async (req, res) => {
     const isAdmin = req.query.all === 'true';
 
     if (Category.db?.readyState === 1) {
+      if (!isAdmin) {
+        const cached = getCachedJson('categories:public');
+        if (cached) {
+          return sendCachedJson(req, res, cached);
+        }
+      }
+
       const categories = await Category.find(isAdmin ? {} : { isActive: { $ne: false } })
         .select('-image')
         .sort({ displayOrder: 1, name: 1 })
@@ -60,10 +76,12 @@ export const getCategories = async (req, res) => {
         .maxTimeMS(10000);
 
       if (!isAdmin) {
-        return res.json(categories.map(category => ({
+        const payload = categories.map(category => ({
           ...category,
           image: categoryImageUrl(category)
-        })));
+        }));
+        const entry = setCachedJson('categories:public', payload);
+        return sendCachedJson(req, res, entry);
       }
 
       const [productCountsResult, brandCountsResult] = await Promise.allSettled([
@@ -151,6 +169,12 @@ export const getCategoryImage = async (req, res) => {
       return res.status(404).json({ message: 'Category image not found' });
     }
 
+    const imageCacheKey = `category:${req.params.id}`;
+    const cached = getCachedImage(imageCacheKey);
+    if (cached) {
+      return sendCachedImage(req, res, cached);
+    }
+
     const category = await Category.collection.findOne(
       { _id: new mongoose.Types.ObjectId(req.params.id) },
       { projection: { image: 1 } }
@@ -160,9 +184,11 @@ export const getCategoryImage = async (req, res) => {
       return res.status(404).json({ message: 'Category image not found' });
     }
 
-    res.set('Content-Type', imageMatch[1]);
-    res.set('Cache-Control', 'public, max-age=86400');
-    return res.send(Buffer.from(imageMatch[2], 'base64'));
+    const entry = setCachedImage(imageCacheKey, {
+      contentType: imageMatch[1],
+      buffer: Buffer.from(imageMatch[2], 'base64')
+    });
+    return sendCachedImage(req, res, entry);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -256,6 +282,7 @@ export const createCategory = async (req, res) => {
         itemCount: 0,
         isActive: isActive !== false
       });
+      invalidateCatalogCache();
       return res.status(201).json(cat);
     }
 
@@ -354,6 +381,7 @@ export const updateCategory = async (req, res) => {
       } finally {
         await session.endSession();
       }
+      invalidateCatalogCache();
       return res.json(updated);
     }
 
@@ -454,6 +482,7 @@ export const deleteCategory = async (req, res) => {
       } finally {
         await session.endSession();
       }
+      invalidateCatalogCache();
       return res.json({ message: 'Category deleted successfully' });
     }
 
@@ -512,6 +541,7 @@ export const uploadCategoryImage = async (req, res) => {
     category.imageSize = req.file.size;
     category.imageStorageType = 'base64';
     await category.save();
+    invalidateCatalogCache();
 
     return res.json({ message: 'Category image saved to MongoDB', image: base64DataUrl, category });
   } catch (err) {
@@ -534,6 +564,7 @@ export const deleteCategoryImage = async (req, res) => {
     category.imageMimeType = '';
     category.imageSize = 0;
     await category.save();
+    invalidateCatalogCache();
 
     return res.json({ message: 'Category image removed', category });
   } catch (err) {
