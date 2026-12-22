@@ -184,7 +184,7 @@ const parseShippingReturns = val => {
 export const getCategoryFilters = async (req, res) => {
   try {
     if (!requireDatabase(res)) return;
-    const { category } = req.query;
+    const { category, brand, search, inStock } = req.query;
 
     if (Product.db?.readyState !== 1) {
       return res.json({ brands: [], attributes: [] });
@@ -209,6 +209,29 @@ export const getCategoryFilters = async (req, res) => {
         ]
       });
     }
+
+    if (brand && brand !== 'All Brands') {
+      const escapedBrand = String(brand).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      match.$and.push({ brand: { $regex: `^${escapedBrand}$`, $options: 'i' } });
+    }
+
+    if (search && String(search).trim()) {
+      const escapedSearch = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = { $regex: escapedSearch, $options: 'i' };
+      match.$and.push({
+        $or: [
+          { name: regex },
+          { brand: regex },
+          { category: regex },
+          { shortDescription: regex }
+        ]
+      });
+    }
+
+    if (inStock === 'true') {
+      match.$and.push({ stock: { $gt: 0 } });
+    }
+
     if (match.$and.length === 0) delete match.$and;
 
     const [rawBrands, attrAgg] = await Promise.all([
