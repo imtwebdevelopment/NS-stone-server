@@ -5,6 +5,11 @@ import mongoose from 'mongoose';
 import Category from '../models/Category.js';
 import Brand from '../models/Brand.js';
 import Product from '../models/Product.js';
+import {
+  convertBufferToWebP,
+  convertDataUriToWebP,
+  toWebpFilename
+} from '../utils/imageConverter.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -140,7 +145,7 @@ export const getCategories = async (req, res) => {
 
     res.json(result);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.status || 500).json({ message: error.message });
   }
 };
 
@@ -164,7 +169,7 @@ export const getCategoryImage = async (req, res) => {
     res.set('Cache-Control', 'public, max-age=86400');
     return res.send(Buffer.from(imageMatch[2], 'base64'));
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.status || 500).json({ message: error.message });
   }
 };
 
@@ -205,7 +210,7 @@ export const getCategoryById = async (req, res) => {
     }
     res.json(found);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.status || 500).json({ message: error.message });
   }
 };
 
@@ -232,6 +237,7 @@ export const createCategory = async (req, res) => {
     const categoryName = cleanName(name);
     const cleanSlug = slugify(slug || categoryName);
     if (!cleanSlug) return res.status(400).json({ message: 'Category slug is invalid' });
+    const convertedImage = image ? await convertDataUriToWebP(image) : image;
 
     // MongoDB check
     if (Category.db?.readyState === 1) {
@@ -249,7 +255,10 @@ export const createCategory = async (req, res) => {
         name: categoryName,
         slug: cleanSlug,
         description,
-        image,
+        image: convertedImage,
+        ...(convertedImage && convertedImage.startsWith('data:image/webp')
+          ? { imageMimeType: 'image/webp', imageStorageType: 'base64' }
+          : {}),
         displayOrder: Number(displayOrder) || 0,
         seoTitle,
         seoDescription,
@@ -286,7 +295,7 @@ export const createCategory = async (req, res) => {
 
     res.status(201).json(newCat);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(error.status || 500).json({ message: error.message });
   }
 };
 
@@ -297,6 +306,7 @@ export const updateCategory = async (req, res) => {
     if (!requireDatabase(res)) return;
     const { id } = req.params;
     const { name, slug, description, image, displayOrder, seoTitle, seoDescription, isActive } = req.body;
+    const convertedImage = image !== undefined ? await convertDataUriToWebP(image) : undefined;
 
     if (Category.db?.readyState === 1) {
       const filter = {
@@ -337,7 +347,13 @@ export const updateCategory = async (req, res) => {
           cat.name = nextName;
           cat.slug = nextSlug;
           if (description !== undefined) cat.description = description;
-          if (image !== undefined) cat.image = image;
+          if (convertedImage !== undefined) {
+            cat.image = convertedImage;
+            if (convertedImage && convertedImage.startsWith('data:image/webp')) {
+              cat.imageMimeType = 'image/webp';
+              cat.imageStorageType = 'base64';
+            }
+          }
           if (displayOrder !== undefined) cat.displayOrder = Number(displayOrder);
           if (seoTitle !== undefined) cat.seoTitle = seoTitle;
           if (seoDescription !== undefined) cat.seoDescription = seoDescription;
@@ -497,25 +513,25 @@ export const uploadCategoryImage = async (req, res) => {
     if (!category) return res.status(404).json({ message: 'Category not found' });
     if (!req.file) return res.status(400).json({ message: 'No image file provided' });
 
-    const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-    if (!allowed.includes(req.file.mimetype)) {
-      return res.status(400).json({ message: 'Only JPG, JPEG, PNG, and WebP images are allowed' });
+    if (!req.file.mimetype || !req.file.mimetype.startsWith('image/')) {
+      return res.status(400).json({ message: 'Only image files are allowed' });
     }
     if (req.file.size > 5 * 1024 * 1024) {
       return res.status(400).json({ message: 'Image size must be 5 MB or less' });
     }
 
-    const base64DataUrl = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
+    const { buffer: webpBuffer, mimeType, size } = await convertBufferToWebP(req.file.buffer);
+    const base64DataUrl = `data:${mimeType};base64,${webpBuffer.toString('base64')}`;
     category.image = base64DataUrl;
-    category.imageFileName = req.file.originalname || `${category.slug}.png`;
-    category.imageMimeType = req.file.mimetype;
-    category.imageSize = req.file.size;
+    category.imageFileName = toWebpFilename(req.file.originalname, category.slug);
+    category.imageMimeType = mimeType;
+    category.imageSize = size;
     category.imageStorageType = 'base64';
     await category.save();
 
     return res.json({ message: 'Category image saved to MongoDB', image: base64DataUrl, category });
   } catch (err) {
-    return res.status(500).json({ message: 'Failed to upload category image', error: err.message });
+    return res.status(err.status || 500).json({ message: 'Failed to upload category image', error: err.message });
   }
 };
 

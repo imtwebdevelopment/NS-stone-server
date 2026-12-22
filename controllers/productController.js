@@ -8,6 +8,23 @@ import Brand from '../models/Brand.js';
 import { optionalNumber, parseProductPricing, withOriginalPrice } from '../utils/productPricing.js';
 import { INITIAL_PRODUCT_STOCK, parseStockQuantity } from '../utils/productStock.js';
 import { isProductListIndexReady } from '../config/db.js';
+import {
+  convertDataUriToWebP,
+  convertVariantImageToWebP
+} from '../utils/imageConverter.js';
+
+const normalizeVariantsToWebP = async variants => {
+  if (!Array.isArray(variants)) return [];
+  return Promise.all(
+    variants.map(async variant => {
+      if (!variant || typeof variant !== 'object' || !variant.image) return variant;
+      return {
+        ...variant,
+        image: await convertVariantImageToWebP(variant.image)
+      };
+    })
+  );
+};
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -773,12 +790,17 @@ export const createProduct = async (req, res) => {
     const stock = body.stock === undefined || body.stock === null || body.stock === ''
       ? INITIAL_PRODUCT_STOCK
       : parseStockQuantity(body.stock);
-    const primaryImg = body.primaryImage || body.image || '';
-    const addlImgs = Array.isArray(body.additionalImages)
+    const rawPrimaryImg = body.primaryImage || body.image || '';
+    const rawAddlImgs = Array.isArray(body.additionalImages)
       ? body.additionalImages.filter(Boolean)
       : Array.isArray(body.productImages)
-        ? body.productImages.filter(img => img && img !== primaryImg)
+        ? body.productImages.filter(img => img && img !== rawPrimaryImg)
         : [];
+    const [primaryImg, addlImgs, normalizedVariants] = await Promise.all([
+      convertDataUriToWebP(rawPrimaryImg),
+      Promise.all(rawAddlImgs.map(img => convertDataUriToWebP(img))),
+      normalizeVariantsToWebP(body.variants)
+    ]);
     const allProductImages = [primaryImg, ...addlImgs].filter(Boolean);
 
     const productOverview = typeof body.productOverview === 'string' ? body.productOverview.trim() : (body.description || '');
@@ -834,7 +856,7 @@ export const createProduct = async (req, res) => {
             }))
             .filter(attr => attr.name !== '' && attr.options.length > 0)
         : [],
-      variants: Array.isArray(body.variants) ? body.variants : [],
+      variants: normalizedVariants,
       specifications: body.specifications || {},
       isFeatured: body.isFeatured === true,
       isBestSeller: body.isBestSeller === true,
@@ -941,11 +963,13 @@ export const updateProduct = async (req, res) => {
         // Image and multiple gallery handling
         if (body.primaryImage !== undefined || body.image !== undefined) {
           const prim = body.primaryImage !== undefined ? body.primaryImage : body.image;
-          prod.primaryImage = prim || '';
-          prod.image = prim || '';
+          const convertedPrim = prim ? await convertDataUriToWebP(prim) : '';
+          prod.primaryImage = convertedPrim;
+          prod.image = convertedPrim;
         }
         if (body.additionalImages !== undefined) {
-          prod.additionalImages = Array.isArray(body.additionalImages) ? body.additionalImages.filter(Boolean) : [];
+          const rawAddl = Array.isArray(body.additionalImages) ? body.additionalImages.filter(Boolean) : [];
+          prod.additionalImages = await Promise.all(rawAddl.map(img => convertDataUriToWebP(img)));
         }
         // Keep productImages synchronized with primaryImage + additionalImages
         const effectivePrimary = prod.primaryImage || prod.image || '';
@@ -954,10 +978,13 @@ export const updateProduct = async (req, res) => {
 
         for (const field of [
           'subcategory', 'description', 'shortDescription', 'applications', 'size', 'weight', 'unit',
-          'variants', 'specifications', 'isActive',
+          'specifications', 'isActive',
           'seoTitle', 'seoDescription', 'notes'
         ]) {
           if (body[field] !== undefined) prod[field] = body[field];
+        }
+        if (body.variants !== undefined) {
+          prod.variants = await normalizeVariantsToWebP(body.variants);
         }
         if (body.attributes !== undefined) {
           prod.attributes = Array.isArray(body.attributes)

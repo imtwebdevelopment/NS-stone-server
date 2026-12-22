@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import Brand from '../models/Brand.js';
 import Product from '../models/Product.js';
 import Category from '../models/Category.js';
+import { convertBufferToWebP, toWebpFilename } from '../utils/imageConverter.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -445,23 +446,25 @@ export const uploadBrandImage = async (req, res) => {
     if (!brand) return res.status(404).json({ message: 'Brand not found' });
     if (!req.file) return res.status(400).json({ message: 'No image file provided' });
 
-    const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-    if (!allowed.includes(req.file.mimetype)) {
-      return res.status(400).json({ message: 'Only JPG, JPEG, PNG, and WebP images are allowed' });
+    if (!req.file.mimetype || !req.file.mimetype.startsWith('image/')) {
+      return res.status(400).json({ message: 'Only image files are allowed' });
     }
     if (req.file.size > 5 * 1024 * 1024) {
       return res.status(400).json({ message: 'Image size must be 5 MB or less' });
     }
+
+    const { buffer: webpBuffer, mimeType, size } = await convertBufferToWebP(req.file.buffer);
+    const webpFileName = toWebpFilename(req.file.originalname, brand.slug);
 
     await BrandImage.findOneAndUpdate(
       { brandId: brand._id },
       {
         brandId: brand._id,
         brandName: brand.name,
-        fileName: req.file.originalname || `${brand.slug}.png`,
-        mimeType: req.file.mimetype,
-        size: req.file.size,
-        data: req.file.buffer
+        fileName: webpFileName,
+        mimeType,
+        size,
+        data: webpBuffer
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
@@ -472,7 +475,7 @@ export const uploadBrandImage = async (req, res) => {
 
     return res.json({ message: 'Brand image uploaded', logo: logoUrl, brand });
   } catch (err) {
-    return res.status(500).json({ message: 'Failed to upload brand image', error: err.message });
+    return res.status(err.status || 500).json({ message: 'Failed to upload brand image', error: err.message });
   }
 };
 
@@ -485,7 +488,7 @@ export const getBrandImage = async (req, res) => {
     if (!img || !img.data) {
       return res.status(404).json({ message: 'Brand image not found' });
     }
-    res.set('Content-Type', img.mimeType || 'image/png');
+    res.set('Content-Type', img.mimeType || 'image/webp');
     res.set('Cache-Control', 'public, max-age=86400');
     return res.send(img.data);
   } catch (err) {
