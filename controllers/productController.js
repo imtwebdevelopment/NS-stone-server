@@ -210,32 +210,47 @@ export const getCategoryFilters = async (req, res) => {
       });
     }
 
+    // Match without category filter for categoryCounts
+    const baseMatch = { isActive: { $ne: false } };
+    const baseAnd = [];
+    if (inactiveCategories.length) baseAnd.push({ categoryRef: { $nin: inactiveCategories } });
+    if (inactiveBrands.length) baseAnd.push({ brandRef: { $nin: inactiveBrands } });
+
     if (brand && brand !== 'All Brands') {
       const escapedBrand = String(brand).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      match.$and.push({ brand: { $regex: `^${escapedBrand}$`, $options: 'i' } });
+      const brandCond = { brand: { $regex: `^${escapedBrand}$`, $options: 'i' } };
+      match.$and.push(brandCond);
+      baseAnd.push(brandCond);
     }
 
     if (search && String(search).trim()) {
       const escapedSearch = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const regex = { $regex: escapedSearch, $options: 'i' };
-      match.$and.push({
+      const searchCond = {
         $or: [
           { name: regex },
           { brand: regex },
           { category: regex },
           { shortDescription: regex }
         ]
-      });
+      };
+      match.$and.push(searchCond);
+      baseAnd.push(searchCond);
     }
 
     if (inStock === 'true') {
       match.$and.push({ stock: { $gt: 0 } });
+      baseAnd.push({ stock: { $gt: 0 } });
     }
 
     if (match.$and.length === 0) delete match.$and;
+    if (baseAnd.length > 0) baseMatch.$and = baseAnd;
 
-    const [rawBrands, attrAgg] = await Promise.all([
-      Product.distinct('brand', { ...match, brand: { $exists: true, $ne: '' } }),
+    const [brandAgg, attrAgg, categoryAgg] = await Promise.all([
+      Product.aggregate([
+        { $match: { ...match, brand: { $exists: true, $ne: '' } } },
+        { $group: { _id: { $trim: { input: '$brand' } }, count: { $sum: 1 } } }
+      ]),
       Product.aggregate([
         { $match: match },
         { $unwind: '$attributes' },
@@ -244,32 +259,61 @@ export const getCategoryFilters = async (req, res) => {
         { $match: { 'attributes.options.label': { $exists: true, $ne: '' } } },
         {
           $group: {
-            _id: { $toLower: { $trim: { input: '$attributes.name' } } },
+            _id: {
+              key: { $toLower: { $trim: { input: '$attributes.name' } } },
+              label: { $trim: { input: '$attributes.options.label' } }
+            },
             displayName: { $first: { $trim: { input: '$attributes.name' } } },
-            values: { $addToSet: { $trim: { input: '$attributes.options.label' } } }
+            productIds: { $addToSet: '$_id' }
           }
-        },
-        { $sort: { displayName: 1 } }
+        }
+      ]),
+      Product.aggregate([
+        { $match: baseMatch },
+        { $group: { _id: { $toLower: { $trim: { input: '$category' } } }, count: { $sum: 1 } } }
       ])
     ]);
 
     const excludedKeys = new Set(['sku', 'id', 'product id', 'product_id']);
-    const brands = Array.from(
-      new Set(
-        (rawBrands || [])
-          .map(b => (typeof b === 'string' ? b.trim() : ''))
-          .filter(b => b && b.toLowerCase() !== 'no identifiable brand')
-      )
-    ).sort((a, b) => a.localeCompare(b));
-    const attributes = attrAgg
-      .filter(a => a._id && !excludedKeys.has(a._id) && Array.isArray(a.values) && a.values.length > 0)
-      .map(a => ({
-        key: a._id,
-        name: a.displayName,
-        values: a.values.filter(Boolean).sort((x, y) => x.localeCompare(y, undefined, { numeric: true }))
-      }));
+    const brandCounts = {};
+    for (const item of brandAgg || []) {
+      const name = typeof item._id === 'string' ? item._id.trim() : '';
+      if (!name || name.toLowerCase() === 'no identifiable brand') continue;
+      brandCounts[name] = (brandCounts[name] || 0) + (item.count || 0);
+    }
+    const brands = Object.keys(brandCounts).sort((a, b) => a.localeCompare(b));
 
-    res.json({ brands, attributes });
+    const attrMap = new Map();
+    const attributeCounts = {};
+    for (const item of attrAgg || []) {
+      const key = item._id?.key;
+      const label = item._id?.label;
+      if (!key || !label || excludedKeys.has(key)) continue;
+      const count = Array.isArray(item.productIds) ? item.productIds.length : 0;
+      if (!attrMap.has(key)) {
+        attrMap.set(key, { key, name: item.displayName || key, values: new Set() });
+      }
+      attrMap.get(key).values.add(label);
+      if (!attributeCounts[key]) attributeCounts[key] = {};
+      attributeCounts[key][label] = count;
+    }
+
+    const attributes = Array.from(attrMap.values())
+      .map(a => ({
+        key: a.key,
+        name: a.name,
+        values: Array.from(a.values).filter(Boolean).sort((x, y) => x.localeCompare(y, undefined, { numeric: true }))
+      }))
+      .filter(a => a.values.length > 0)
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    const categoryCounts = {};
+    for (const item of categoryAgg || []) {
+      const key = typeof item._id === 'string' ? item._id.trim().toLowerCase() : '';
+      if (key) categoryCounts[key] = item.count || 0;
+    }
+
+    res.json({ brands, brandCounts, attributes, attributeCounts, categoryCounts });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
