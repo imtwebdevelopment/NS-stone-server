@@ -11,7 +11,8 @@ const variantAttributeSchema = new mongoose.Schema(
 const productAttributeOptionSchema = new mongoose.Schema(
   {
     label: { type: String, required: true, trim: true },
-    colorHex: { type: String, default: '' }
+    colorHex: { type: String, default: '' },
+    image: { type: String, default: '' }
   },
   { _id: false }
 );

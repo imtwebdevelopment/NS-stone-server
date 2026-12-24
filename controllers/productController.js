@@ -931,7 +931,8 @@ export const createProduct = async (req, res) => {
                 ? attr.options
                     .map(opt => ({
                       label: String(opt?.label ?? opt?.value ?? '').trim(),
-                      colorHex: String(opt?.colorHex ?? opt?.colorCode ?? '').trim()
+                      colorHex: String(opt?.colorHex ?? opt?.colorCode ?? '').trim(),
+                      image: String(opt?.image ?? '').trim()
                     }))
                     .filter(opt => opt.label !== '')
                 : []
@@ -1078,7 +1079,8 @@ export const updateProduct = async (req, res) => {
                     ? attr.options
                         .map(opt => ({
                           label: String(opt?.label ?? opt?.value ?? '').trim(),
-                          colorHex: String(opt?.colorHex ?? opt?.colorCode ?? '').trim()
+                          colorHex: String(opt?.colorHex ?? opt?.colorCode ?? '').trim(),
+                          image: String(opt?.image ?? '').trim()
                         }))
                         .filter(opt => opt.label !== '')
                     : []
