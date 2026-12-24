@@ -13,6 +13,28 @@ import {
   convertVariantImageToWebP
 } from '../utils/imageConverter.js';
 
+const DATA_URI_SENTINEL = '__DATA_URI__';
+const DATA_URI_IMAGE_EXPR = {
+  $let: {
+    vars: { img: { $ifNull: ['$image', { $ifNull: ['$primaryImage', ''] }] } },
+    in: {
+      $cond: {
+        if: { $eq: [{ $substrBytes: ['$$img', 0, 5] }, 'data:'] },
+        then: DATA_URI_SENTINEL,
+        else: '$$img'
+      }
+    }
+  }
+};
+
+const resolveAdminListImage = (product, rawImage) => {
+  if (rawImage === DATA_URI_SENTINEL) {
+    const version = product.updatedAt ? `?v=${new Date(product.updatedAt).getTime()}` : '';
+    return `/api/products/${product._id}/image${version}`;
+  }
+  return rawImage || '';
+};
+
 const isBrandAssignedToCategory = (brand, category) => {
   if (!brand || !category) return true;
   const assigned = Array.isArray(brand.categories) ? brand.categories : [];
@@ -505,7 +527,26 @@ export const getProducts = async (req, res) => {
             .populate('brandRef', 'name slug');
         } else if (isAdminList) {
           productQuery
-            .select('name slug sku category categoryRef brand brandRef isActive stock price originalPrice discountPrice discountPercentage deliveryCharge image primaryImage createdAt variants.name')
+            .select({
+              name: 1,
+              slug: 1,
+              sku: 1,
+              category: 1,
+              categoryRef: 1,
+              brand: 1,
+              brandRef: 1,
+              isActive: 1,
+              stock: 1,
+              price: 1,
+              originalPrice: 1,
+              discountPrice: 1,
+              discountPercentage: 1,
+              deliveryCharge: 1,
+              createdAt: 1,
+              updatedAt: 1,
+              'variants.name': 1,
+              image: DATA_URI_IMAGE_EXPR
+            })
             .populate('categoryRef', 'name slug')
             .populate('brandRef', 'name slug');
         } else {
@@ -542,6 +583,7 @@ export const getProducts = async (req, res) => {
             }
             const obj = withOriginalPrice(product);
             if (isAdminList) {
+              const adminImage = resolveAdminListImage(product, obj.image);
               return {
                 _id: obj._id,
                 name: obj.name,
@@ -562,8 +604,8 @@ export const getProducts = async (req, res) => {
                 deliveryCharge: obj.deliveryCharge ?? 0,
                 createdAt: obj.createdAt,
                 variants: obj.variants,
-                image: obj.image || obj.primaryImage || '',
-                primaryImage: obj.primaryImage || obj.image || ''
+                image: adminImage,
+                primaryImage: ''
               };
             }
             const categoryImage = product.categoryRef?._id
@@ -690,6 +732,38 @@ export const getFeaturedProducts = async (req, res) => {
     res.json(featured.map(withOriginalPrice));
   } catch (error) {
     res.status(500).json({ message: error.message });
+  }
+};
+
+// @desc    Serve decoded product primary image binary or redirect to URL
+// @route   GET /api/products/:id/image
+export const getProductImage = async (req, res) => {
+  try {
+    if (!requireDatabase(res)) return;
+    if (Product.db?.readyState === 1) {
+      const prod = await Product.findOne(productLookup(req.params.id))
+        .select('image primaryImage productImages categoryRef')
+        .lean();
+      if (!prod) {
+        return res.status(404).json({ message: 'Product image not found' });
+      }
+      const rawImage = prod.image || prod.primaryImage || prod.productImages?.[0] || '';
+      const imageMatch = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(rawImage);
+      if (imageMatch) {
+        res.set('Content-Type', imageMatch[1]);
+        res.set('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+        return res.send(Buffer.from(imageMatch[2], 'base64'));
+      }
+      if (rawImage) {
+        return res.redirect(302, rawImage);
+      }
+      if (prod.categoryRef) {
+        return res.redirect(302, `/api/categories/${prod.categoryRef}/image`);
+      }
+    }
+    return res.status(404).json({ message: 'Product image not found' });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
   }
 };
 

@@ -4,6 +4,7 @@ import {
   getCategoryFilters,
   getProductsByCategory,
   getFeaturedProducts,
+  getProductImage,
   getProductById,
   getAdminProductById,
   createProduct,
@@ -37,6 +38,7 @@ router.get('/filters', noStore, getCategoryFilters);
 router.get('/category/:category', noStore, adminAwareProductList(getProductsByCategory));
 router.get('/featured', noStore, getFeaturedProducts);
 router.get('/admin/:id', noStore, protect, adminOnly, getAdminProductById);
+router.get('/:id/image', getProductImage);
 router.get('/:id', noStore, getProductById);
 
 // Admin endpoints
