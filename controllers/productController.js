@@ -39,16 +39,6 @@ const resolveAdminListImage = (product, rawImage) => {
   return rawImage || '';
 };
 
-const isBrandAssignedToCategory = (brand, category) => {
-  if (!brand || !category) return true;
-  const assigned = Array.isArray(brand.categories) ? brand.categories : [];
-  // Brands without explicit category restrictions are valid across all categories.
-  if (assigned.length === 0) return true;
-  return assigned.some(categoryRef =>
-    String(categoryRef) === String(category._id) || String(categoryRef) === String(category.slug)
-  );
-};
-
 const normalizeVariantsToWebP = async variants => {
   if (!Array.isArray(variants)) return [];
   return Promise.all(
@@ -905,9 +895,6 @@ export const createProduct = async (req, res) => {
     if (brandValue && !brand) {
       return res.status(400).json({ message: 'Selected brand was not found' });
     }
-    if (!isBrandAssignedToCategory(brand, category)) {
-      return res.status(400).json({ message: 'Selected brand is not assigned to this category' });
-    }
     const sku = cleanName(body.sku).toUpperCase();
     const pricing = parseProductPricing(
       body.originalPrice !== undefined ? body.originalPrice : body.price,
@@ -1065,9 +1052,6 @@ export const updateProduct = async (req, res) => {
           ? (brandInput ? await resolveBrand(brandInput) : null)
           : (prod.brandRef ? await Brand.findById(prod.brandRef) : await resolveBrand(prod.brand));
         if (brandInput && !brand) return res.status(400).json({ message: 'Selected brand was not found' });
-        if (!isBrandAssignedToCategory(brand, category)) {
-          return res.status(400).json({ message: 'Selected brand is not assigned to this category' });
-        }
 
         const sku = body.sku === undefined ? prod.sku : cleanName(body.sku).toUpperCase();
         if (sku && await Product.exists({ _id: { $ne: prod._id }, sku })) {
@@ -1204,9 +1188,6 @@ export const updateProduct = async (req, res) => {
       brand = await resolveBrand(prods[idx].brandRef || prods[idx].brand);
     }
     if (brandInput && !brand) return res.status(400).json({ message: 'Selected brand was not found' });
-    if (!isBrandAssignedToCategory(brand, category)) {
-      return res.status(400).json({ message: 'Selected brand is not assigned to this category' });
-    }
     const sku = body.sku === undefined ? prods[idx].sku : cleanName(body.sku).toUpperCase();
     if (sku && prods.some((item, index) => index !== idx && item.sku?.toUpperCase() === sku)) {
       return res.status(409).json({ message: 'A product with this SKU already exists' });
