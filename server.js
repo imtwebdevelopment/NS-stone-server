@@ -62,10 +62,20 @@ const allowedOrigins = new Set([
   ...parseConfiguredOrigins(process.env.CORS_ORIGINS, 'CORS_ORIGINS')
 ]);
 
+const allowedOriginPatterns = [
+  /^https:\/\/ns-stone-website(?:-[a-z0-9-]+)?\.vercel\.app$/i,
+  /^https:\/\/ns-stone-adminpanel(?:-[a-z0-9-]+)?\.vercel\.app$/i,
+  /^https:\/\/ecommerce-client(?:-[a-z0-9-]+)?\.vercel\.app$/i,
+  /^https:\/\/ecommerce-admin(?:-[a-z0-9-]+)?\.vercel\.app$/i
+];
+
+const isAllowedOrigin = origin =>
+  allowedOrigins.has(origin) || allowedOriginPatterns.some(pattern => pattern.test(origin));
+
 app.use(cors({
   origin: (origin, callback) => {
     if (!origin) return callback(null, false);
-    if (allowedOrigins.has(origin)) return callback(null, true);
+    if (isAllowedOrigin(origin)) return callback(null, true);
     console.warn(`[CORS] Blocked origin: ${origin}`);
     const error = new Error(`CORS origin not allowed: ${origin}`);
     error.status = 403;
