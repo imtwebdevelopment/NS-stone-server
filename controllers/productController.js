@@ -9,6 +9,10 @@ import { optionalNumber, parseProductPricing, withOriginalPrice } from '../utils
 import { INITIAL_PRODUCT_STOCK, parseStockQuantity } from '../utils/productStock.js';
 import { isProductListIndexReady } from '../config/db.js';
 import {
+  normalizeSeoKeywords,
+  resolveProductSeoKeywords
+} from '../utils/seoKeywords.js';
+import {
   convertDataUriToWebP,
   convertVariantImageToWebP
 } from '../utils/imageConverter.js';
@@ -450,11 +454,13 @@ export const getProducts = async (req, res) => {
 
         if (search && search.trim()) {
           const s = search.trim();
+          const escapedSearch = s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
           query.$or = [
-            { name: { $regex: s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } },
-            { brand: { $regex: s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } },
-            { category: { $regex: s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } },
-            { sku: { $regex: s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } }
+            { name: { $regex: escapedSearch, $options: 'i' } },
+            { brand: { $regex: escapedSearch, $options: 'i' } },
+            { category: { $regex: escapedSearch, $options: 'i' } },
+            { sku: { $regex: escapedSearch, $options: 'i' } },
+            { seoKeywords: { $regex: escapedSearch, $options: 'i' } }
           ];
         }
 
@@ -549,12 +555,12 @@ export const getProducts = async (req, res) => {
         const productQuery = Product.find(query);
         if (isSummary) {
           productQuery
-            .select('name slug sku category categoryRef brand brandRef isActive')
+            .select('name slug sku category categoryRef brand brandRef isActive seoKeywords')
             .populate('categoryRef', 'name slug')
             .populate('brandRef', 'name slug');
         } else if (isCard) {
           productQuery
-            .select('name slug sku category categoryRef brand brandRef isActive shortDescription price originalPrice discountPrice discountPercentage deliveryCharge stock image rating reviewsCount isBestSeller variants._id variants.name variants.attributes variants.size variants.weight variants.color variants.colorName variants.colorHex variants.price variants.originalPrice variants.mrp variants.stock variants.sku variants.isActive')
+            .select('name slug sku category categoryRef brand brandRef isActive shortDescription seoKeywords price originalPrice discountPrice discountPercentage deliveryCharge stock image rating reviewsCount isBestSeller variants._id variants.name variants.attributes variants.size variants.weight variants.color variants.colorName variants.colorHex variants.price variants.originalPrice variants.mrp variants.stock variants.sku variants.isActive')
             .populate('categoryRef', 'name slug')
             .populate('brandRef', 'name slug');
         } else if (isAdminList) {
@@ -610,7 +616,8 @@ export const getProducts = async (req, res) => {
                 brand: product.brand,
                 brandRef: product.brandRef,
                 brandName: product.brandRef?.name || product.brand,
-                isActive: product.isActive
+                isActive: product.isActive,
+                seoKeywords: product.seoKeywords || ''
               };
             }
             const obj = withOriginalPrice(product);
@@ -673,7 +680,8 @@ export const getProducts = async (req, res) => {
           (p.name && p.name.toLowerCase().includes(q)) ||
           (p.brand && p.brand.toLowerCase().includes(q)) ||
           (p.category && p.category.toLowerCase().includes(q)) ||
-          (p.sku && p.sku.toLowerCase().includes(q))
+          (p.sku && p.sku.toLowerCase().includes(q)) ||
+          (p.seoKeywords && p.seoKeywords.toLowerCase().includes(q))
       );
     }
 
@@ -967,7 +975,15 @@ export const createProduct = async (req, res) => {
       inStock: stock === null ? null : stock > 0,
       isActive: body.isActive !== false,
       seoTitle: body.seoTitle || '',
-      seoDescription: body.seoDescription || ''
+      seoDescription: body.seoDescription || '',
+      seoKeywords: resolveProductSeoKeywords({
+        seoKeywords: body.seoKeywords,
+        name: productName,
+        brand: brand?.name || '',
+        categoryName: category.name,
+        category: category.slug,
+        subcategory: cleanName(body.subcategory)
+      })
     };
     if (brand) product.brandRef = brand._id;
 
@@ -1087,6 +1103,17 @@ export const updateProduct = async (req, res) => {
         ]) {
           if (body[field] !== undefined) prod[field] = body[field];
         }
+        if (body.seoKeywords !== undefined) {
+          prod.seoKeywords = normalizeSeoKeywords(body.seoKeywords);
+        } else if (!cleanName(prod.seoKeywords)) {
+          prod.seoKeywords = resolveProductSeoKeywords({
+            name: nextName,
+            brand: brand?.name || '',
+            categoryName: category.name,
+            category: category.slug,
+            subcategory: prod.subcategory
+          });
+        }
         if (body.variants !== undefined) {
           prod.variants = await normalizeVariantsToWebP(body.variants);
         }
@@ -1194,7 +1221,16 @@ export const updateProduct = async (req, res) => {
       brandRef: brand?._id,
       sku,
       applications: body.applications !== undefined ? body.applications : (prods[idx].applications || ''),
-      features: body.features !== undefined ? parseFeatures(body.features) : (prods[idx].features || [])
+      features: body.features !== undefined ? parseFeatures(body.features) : (prods[idx].features || []),
+      seoKeywords: body.seoKeywords !== undefined
+        ? normalizeSeoKeywords(body.seoKeywords)
+        : (cleanName(prods[idx].seoKeywords) || resolveProductSeoKeywords({
+          name: nextName,
+          brand: brand?.name || '',
+          categoryName: category.name,
+          category: category.slug,
+          subcategory: body.subcategory !== undefined ? body.subcategory : prods[idx].subcategory
+        }))
     };
     const updatedPriceInput = body.originalPrice !== undefined
       ? body.originalPrice

@@ -115,6 +115,7 @@ const productSchema = new mongoose.Schema(
     isActive: { type: Boolean, default: true },
     seoTitle: { type: String, default: '' },
     seoDescription: { type: String, default: '' },
+    seoKeywords: { type: String, default: '' },
     notes: { type: String, default: '' },
     sourceCell: { type: String, default: '' },
     importWarnings: [{ type: String }]
