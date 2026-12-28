@@ -58,6 +58,38 @@ const normalizeVariantsToWebP = async variants => {
   );
 };
 
+const normalizeAttributesToWebP = async attributes => {
+  if (!Array.isArray(attributes)) return [];
+  const normalized = await Promise.all(
+    attributes.map(async (attr, idx) => {
+      const name = String(attr?.name || '').trim();
+      if (!name) return null;
+      const rawOptions = Array.isArray(attr?.options) ? attr.options : [];
+      const options = (
+        await Promise.all(
+          rawOptions.map(async opt => {
+            const label = String(opt?.label ?? opt?.value ?? '').trim();
+            if (!label) return null;
+            const rawImg = String(opt?.image ?? '').trim();
+            return {
+              label,
+              colorHex: String(opt?.colorHex ?? opt?.colorCode ?? '').trim(),
+              image: rawImg ? await convertDataUriToWebP(rawImg) : ''
+            };
+          })
+        )
+      ).filter(Boolean);
+      if (options.length === 0) return null;
+      return {
+        name,
+        displayOrder: Number.isFinite(Number(attr?.displayOrder)) ? Number(attr.displayOrder) : idx,
+        options
+      };
+    })
+  );
+  return normalized.filter(Boolean);
+};
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const productsFilePath = path.join(__dirname, '../data/products.json');
@@ -522,7 +554,7 @@ export const getProducts = async (req, res) => {
             .populate('brandRef', 'name slug');
         } else if (isCard) {
           productQuery
-            .select('name slug sku category categoryRef brand brandRef isActive shortDescription price originalPrice discountPrice discountPercentage deliveryCharge stock image rating reviewsCount isBestSeller')
+            .select('name slug sku category categoryRef brand brandRef isActive shortDescription price originalPrice discountPrice discountPercentage deliveryCharge stock image rating reviewsCount isBestSeller variants._id variants.name variants.attributes variants.size variants.weight variants.color variants.colorName variants.colorHex variants.price variants.originalPrice variants.mrp variants.stock variants.sku variants.isActive')
             .populate('categoryRef', 'name slug')
             .populate('brandRef', 'name slug');
         } else if (isAdminList) {
@@ -712,7 +744,11 @@ export const getFeaturedProducts = async (req, res) => {
       const prods = await Product.find({
         isBestSeller: true,
         isActive: { $ne: false }
-      }).populate('categoryRef', 'name slug image isActive').populate('brandRef', 'name slug isActive').limit(8);
+      })
+        .select('-variants.image')
+        .populate('categoryRef', 'name slug image isActive')
+        .populate('brandRef', 'name slug isActive')
+        .limit(8);
 
       return res.json(prods.filter(product =>
         product.categoryRef?.isActive !== false && product.brandRef?.isActive !== false
@@ -878,10 +914,11 @@ export const createProduct = async (req, res) => {
       : Array.isArray(body.productImages)
         ? body.productImages.filter(img => img && img !== rawPrimaryImg)
         : [];
-    const [primaryImg, addlImgs, normalizedVariants] = await Promise.all([
+    const [primaryImg, addlImgs, normalizedVariants, normalizedAttributes] = await Promise.all([
       convertDataUriToWebP(rawPrimaryImg),
       Promise.all(rawAddlImgs.map(img => convertDataUriToWebP(img))),
-      normalizeVariantsToWebP(body.variants)
+      normalizeVariantsToWebP(body.variants),
+      normalizeAttributesToWebP(body.attributes)
     ]);
     const allProductImages = [primaryImg, ...addlImgs].filter(Boolean);
 
@@ -922,23 +959,7 @@ export const createProduct = async (req, res) => {
       primaryImage: primaryImg,
       additionalImages: addlImgs,
       productImages: allProductImages,
-      attributes: Array.isArray(body.attributes)
-        ? body.attributes
-            .map((attr, idx) => ({
-              name: String(attr?.name || '').trim(),
-              displayOrder: Number.isFinite(Number(attr?.displayOrder)) ? Number(attr.displayOrder) : idx,
-              options: Array.isArray(attr?.options)
-                ? attr.options
-                    .map(opt => ({
-                      label: String(opt?.label ?? opt?.value ?? '').trim(),
-                      colorHex: String(opt?.colorHex ?? opt?.colorCode ?? '').trim(),
-                      image: String(opt?.image ?? '').trim()
-                    }))
-                    .filter(opt => opt.label !== '')
-                : []
-            }))
-            .filter(attr => attr.name !== '' && attr.options.length > 0)
-        : [],
+      attributes: normalizedAttributes,
       variants: normalizedVariants,
       specifications: body.specifications || {},
       isFeatured: body.isFeatured === true,
@@ -1070,23 +1091,7 @@ export const updateProduct = async (req, res) => {
           prod.variants = await normalizeVariantsToWebP(body.variants);
         }
         if (body.attributes !== undefined) {
-          prod.attributes = Array.isArray(body.attributes)
-            ? body.attributes
-                .map((attr, idx) => ({
-                  name: String(attr?.name || '').trim(),
-                  displayOrder: Number.isFinite(Number(attr?.displayOrder)) ? Number(attr.displayOrder) : idx,
-                  options: Array.isArray(attr?.options)
-                    ? attr.options
-                        .map(opt => ({
-                          label: String(opt?.label ?? opt?.value ?? '').trim(),
-                          colorHex: String(opt?.colorHex ?? opt?.colorCode ?? '').trim(),
-                          image: String(opt?.image ?? '').trim()
-                        }))
-                        .filter(opt => opt.label !== '')
-                    : []
-                }))
-                .filter(attr => attr.name !== '' && attr.options.length > 0)
-            : [];
+          prod.attributes = await normalizeAttributesToWebP(body.attributes);
         }
 
         if (body.isFeatured !== undefined) {
