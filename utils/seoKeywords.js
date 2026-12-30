@@ -2,7 +2,7 @@ const STOPWORDS = new Set([
   'a', 'an', 'the', 'and', 'or', 'for', 'with', 'in', 'on', 'of', 'to', 'by', 'from', 'is', 'at'
 ]);
 
-const MAX_SEO_KEYWORDS = 15;
+const MAX_SEO_KEYWORDS = 25;
 
 const cleanText = value => String(value ?? '').replace(/\s+/g, ' ').trim();
 
@@ -94,12 +94,41 @@ export const generateSeoKeywords = ({
     pushUniqueKeyword(keywords, seen, subcategoryLabel);
   }
 
-  const tokens = productName
+  const rawTokens = productName
     .split(/[\s/|()[\],]+/)
-    .map(token => token.trim())
-    .filter(token => token.length >= 3 && !STOPWORDS.has(token.toLowerCase()));
+    .map(token => token.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '').trim())
+    .filter(token => token && !STOPWORDS.has(token.toLowerCase()));
+  const searchTokens = rawTokens.filter(token => token.length >= 2);
+  const numericTokens = rawTokens.filter(token => /\d/.test(token));
+  const brandTokens = brandName
+    ? brandName
+      .split(/[\s/|()[\],]+/)
+      .map(token => token.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '').trim())
+      .filter(token => token.length >= 2 && !STOPWORDS.has(token.toLowerCase()))
+    : [];
 
-  for (const token of tokens) {
+  // Brand + model number combinations (e.g. "MYK 335") are common search terms.
+  for (const brandToken of brandTokens) {
+    for (const numericToken of numericTokens) {
+      if (keywords.length >= MAX_SEO_KEYWORDS - 1) break;
+      if (brandToken.toLowerCase() === numericToken.toLowerCase()) continue;
+      pushUniqueKeyword(keywords, seen, `${brandToken} ${numericToken}`);
+    }
+  }
+
+  // Keep adjacent meaningful word pairs so "MYK 335" style search terms work.
+  for (let index = 0; index < rawTokens.length - 1; index += 1) {
+    if (keywords.length >= MAX_SEO_KEYWORDS - 1) break;
+    const left = rawTokens[index];
+    const right = rawTokens[index + 1];
+    if (left.length < 2 || right.length < 2) continue;
+    const combined = `${left} ${right}`;
+    if (combined.length <= 48) {
+      pushUniqueKeyword(keywords, seen, combined);
+    }
+  }
+
+  for (const token of searchTokens) {
     if (keywords.length >= MAX_SEO_KEYWORDS - 1) break;
     pushUniqueKeyword(keywords, seen, token);
   }

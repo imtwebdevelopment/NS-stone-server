@@ -16,6 +16,12 @@ import {
   convertDataUriToWebP,
   convertVariantImageToWebP
 } from '../utils/imageConverter.js';
+import {
+  buildMongoProductSearch,
+  matchesProductSearch,
+  scoreProductSearch,
+  tokenizeSearchQuery
+} from '../utils/productSearch.js';
 
 const DATA_URI_SENTINEL = '__DATA_URI__';
 const DATA_URI_IMAGE_EXPR = {
@@ -334,17 +340,8 @@ export const getCategoryFilters = async (req, res) => {
       baseAnd.push(brandCond);
     }
 
-    if (search && String(search).trim()) {
-      const escapedSearch = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const regex = { $regex: escapedSearch, $options: 'i' };
-      const searchCond = {
-        $or: [
-          { name: regex },
-          { brand: regex },
-          { category: regex },
-          { shortDescription: regex }
-        ]
-      };
+    const searchCond = buildMongoProductSearch(search);
+    if (searchCond) {
       match.$and.push(searchCond);
       baseAnd.push(searchCond);
     }
@@ -479,17 +476,10 @@ export const getProducts = async (req, res) => {
           if (inactiveBrands.length) query.$and.push({ brandRef: { $nin: inactiveBrands } });
         }
 
-        if (search && search.trim()) {
-          const s = search.trim();
-          const escapedSearch = s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          query.$or = [
-            { name: { $regex: escapedSearch, $options: 'i' } },
-            { brand: { $regex: escapedSearch, $options: 'i' } },
-            { category: { $regex: escapedSearch, $options: 'i' } },
-            { subcategory: { $regex: escapedSearch, $options: 'i' } },
-            { sku: { $regex: escapedSearch, $options: 'i' } },
-            { seoKeywords: { $regex: escapedSearch, $options: 'i' } }
-          ];
+        const searchCond = buildMongoProductSearch(search);
+        if (searchCond) {
+          query.$and = query.$and || [];
+          query.$and.push(searchCond);
         }
 
         if (category && category !== 'All Categories' && category !== 'All Products' && category !== 'all') {
@@ -618,6 +608,8 @@ export const getProducts = async (req, res) => {
               discountPrice: 1,
               discountPercentage: 1,
               deliveryCharge: 1,
+              shortDescription: 1,
+              seoKeywords: 1,
               createdAt: 1,
               updatedAt: 1,
               'variants._id': 1,
@@ -635,14 +627,40 @@ export const getProducts = async (req, res) => {
             .populate('brandRef', 'name slug');
         }
 
-        const [total, dbProducts] = await Promise.all([
-          Product.countDocuments(query),
-          productQuery
-            .sort(sortOption)
-            .skip((pageNum - 1) * limitNum)
-            .limit(limitNum)
-            .lean()
-        ]);
+        const hasSearchQuery = tokenizeSearchQuery(search).length > 0;
+        const useRelevanceSort = hasSearchQuery && (!sort || sort === 'featured' || sort === 'relevance');
+        let total;
+        let dbProducts;
+        if (useRelevanceSort) {
+          const [countResult, matches] = await Promise.all([
+            Product.countDocuments(query),
+            productQuery
+              .sort({ createdAt: -1 })
+              .limit(2000)
+              .lean()
+          ]);
+          total = countResult;
+          const ranked = matches
+            .map((product, index) => ({
+              product,
+              index,
+              // Mongo already confirmed the token match; fields omitted from
+              // summary/card projections should still keep the product.
+              score: Math.max(0, scoreProductSearch(product, search))
+            }))
+            .sort((a, b) => b.score - a.score || a.index - b.index)
+            .map(entry => entry.product);
+          dbProducts = ranked.slice((pageNum - 1) * limitNum, pageNum * limitNum);
+        } else {
+          [total, dbProducts] = await Promise.all([
+            Product.countDocuments(query),
+            productQuery
+              .sort(sortOption)
+              .skip((pageNum - 1) * limitNum)
+              .limit(limitNum)
+              .lean()
+          ]);
+        }
 
         return res.json({
           products: dbProducts.map(product => {
@@ -684,6 +702,8 @@ export const getProducts = async (req, res) => {
                 discountPrice: obj.discountPrice,
                 discountPercentage: obj.discountPercentage,
                 deliveryCharge: obj.deliveryCharge ?? 0,
+                shortDescription: obj.shortDescription || '',
+                seoKeywords: obj.seoKeywords || '',
                 createdAt: obj.createdAt,
                 variants: obj.variants,
                 image: adminImage,
@@ -716,17 +736,8 @@ export const getProducts = async (req, res) => {
       items = items.filter(p => p.isActive !== false);
     }
 
-    if (search && search.trim()) {
-      const q = search.trim().toLowerCase();
-      items = items.filter(
-        p =>
-          (p.name && p.name.toLowerCase().includes(q)) ||
-          (p.brand && p.brand.toLowerCase().includes(q)) ||
-          (p.category && p.category.toLowerCase().includes(q)) ||
-          (p.subcategory && p.subcategory.toLowerCase().includes(q)) ||
-          (p.sku && p.sku.toLowerCase().includes(q)) ||
-          (p.seoKeywords && p.seoKeywords.toLowerCase().includes(q))
-      );
+    if (search && tokenizeSearchQuery(search).length > 0) {
+      items = items.filter(p => matchesProductSearch(p, search));
     }
 
     if (category && category !== 'All Categories' && category !== 'All Products' && category !== 'all') {
@@ -766,7 +777,9 @@ export const getProducts = async (req, res) => {
     else if (sort === 'price-desc' || sort === 'price-high') items.sort((a, b) => Number(b.originalPrice ?? b.price ?? 0) - Number(a.originalPrice ?? a.price ?? 0));
     else if (sort === 'name') items.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     else if (sort === 'rating') items.sort((a, b) => (b.rating || 0) - (a.rating || 0));
-    else items.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    else if (search && tokenizeSearchQuery(search).length > 0 && (!sort || sort === 'featured' || sort === 'relevance')) {
+      items.sort((a, b) => scoreProductSearch(b, search) - scoreProductSearch(a, search));
+    } else items.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
 
     const total = items.length;
     const paginated = items
