@@ -8,7 +8,7 @@ import { withOriginalPrice } from '../utils/productPricing.js';
 import { isValidStockQuantity } from '../utils/productStock.js';
 import { changeProductStock, runWithInventoryTransaction } from '../services/inventoryService.js';
 import { calculateDeliveryQuote } from '../services/deliveryService.js';
-import Coupon, { calculateCouponDiscount, isCouponExpired } from '../models/Coupon.js';
+import Coupon, { calculateCouponDiscount, isCouponExpired, isCouponNotStarted } from '../models/Coupon.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -279,11 +279,24 @@ export const createOrder = async (req, res) => {
         const couponDoc = await couponQuery.lean();
         if (
           couponDoc &&
+          !isCouponNotStarted(couponDoc) &&
           !isCouponExpired(couponDoc) &&
           computedItemsPrice >= (Number(couponDoc.minOrderAmount) || 0)
         ) {
-          finalDiscount = calculateCouponDiscount(couponDoc, computedItemsPrice);
-          appliedCouponCode = couponDoc.code;
+          const baseFilter = { couponCode: couponDoc.code, orderStatus: { $ne: 'Cancelled' } };
+          let withinLimits = true;
+          if (couponDoc.usageLimit != null) {
+            const totalUsed = await Order.countDocuments(baseFilter).session(session || null);
+            if (totalUsed >= couponDoc.usageLimit) withinLimits = false;
+          }
+          if (withinLimits && couponDoc.perCustomerLimit != null) {
+            const userUsed = await Order.countDocuments({ ...baseFilter, user: effectiveUserId }).session(session || null);
+            if (userUsed >= couponDoc.perCustomerLimit) withinLimits = false;
+          }
+          if (withinLimits) {
+            finalDiscount = calculateCouponDiscount(couponDoc, computedItemsPrice);
+            appliedCouponCode = couponDoc.code;
+          }
         }
       }
 

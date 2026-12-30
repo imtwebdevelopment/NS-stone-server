@@ -3,6 +3,7 @@ import {
   getActiveCoupons,
   validateCoupon,
   getAllCouponsAdmin,
+  getCouponUsage,
   createCoupon,
   updateCoupon,
   deleteCoupon
@@ -19,6 +20,7 @@ router.post('/validate', protect, validateCoupon);
 
 // Admin CRUD
 router.get('/admin', protect, adminOnly, getAllCouponsAdmin);
+router.get('/:code/usage', protect, adminOnly, getCouponUsage);
 router.post('/', protect, adminOnly, createCoupon);
 router.put('/:id', protect, adminOnly, updateCoupon);
 router.delete('/:id', protect, adminOnly, deleteCoupon);

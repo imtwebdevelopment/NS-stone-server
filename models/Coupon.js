@@ -41,9 +41,23 @@ const couponSchema = new mongoose.Schema(
       default: null,
       min: [0, 'Maximum discount cannot be negative']
     },
+    startsAt: {
+      type: Date,
+      default: null
+    },
     expiresAt: {
       type: Date,
       default: null
+    },
+    usageLimit: {
+      type: Number,
+      default: null,
+      min: [1, 'Total usage limit must be at least 1']
+    },
+    perCustomerLimit: {
+      type: Number,
+      default: null,
+      min: [1, 'Per-customer limit must be at least 1']
     },
     isActive: {
       type: Boolean,
@@ -52,6 +66,11 @@ const couponSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+export const isCouponNotStarted = coupon => {
+  if (!coupon?.startsAt) return false;
+  return new Date(coupon.startsAt).getTime() > Date.now();
+};
 
 export const isCouponExpired = coupon => {
   if (!coupon?.expiresAt) return false;
