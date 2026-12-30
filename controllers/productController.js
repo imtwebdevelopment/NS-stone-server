@@ -52,6 +52,35 @@ const normalizeVariantsToWebP = async variants => {
   );
 };
 
+const toVariantPrice = value => {
+  if (value === null || value === undefined || value === '') return null;
+  const price = Number(value);
+  return Number.isFinite(price) && price > 0 ? price : null;
+};
+
+const toVariantStock = value => {
+  if (value === null || value === undefined || value === '') return null;
+  const stock = Number(value);
+  return Number.isSafeInteger(stock) && stock >= 0 ? stock : null;
+};
+
+// Variants without their own selling price are attribute-only options and
+// should follow the product-level stock instead of keeping stale/default zero
+// values that falsely mark the whole product as out of stock.
+const normalizeVariantDefaults = (variants, baseStock) => {
+  if (!Array.isArray(variants)) return [];
+  const fallbackStock = toVariantStock(baseStock);
+  return variants.map(variant => {
+    if (!variant || typeof variant !== 'object') return variant;
+    const ownPrice = toVariantPrice(variant.price);
+    const ownStock = toVariantStock(variant.stock);
+    if (ownPrice === null) {
+      return { ...variant, stock: fallbackStock };
+    }
+    return { ...variant, stock: ownStock === null ? fallbackStock : ownStock };
+  });
+};
+
 const normalizeAttributesToWebP = async attributes => {
   if (!Array.isArray(attributes)) return [];
   const normalized = await Promise.all(
@@ -591,7 +620,11 @@ export const getProducts = async (req, res) => {
               deliveryCharge: 1,
               createdAt: 1,
               updatedAt: 1,
+              'variants._id': 1,
               'variants.name': 1,
+              'variants.price': 1,
+              'variants.stock': 1,
+              'variants.isActive': 1,
               image: DATA_URI_IMAGE_EXPR
             })
             .populate('categoryRef', 'name slug')
@@ -941,6 +974,7 @@ export const createProduct = async (req, res) => {
       normalizeVariantsToWebP(body.variants),
       normalizeAttributesToWebP(body.attributes)
     ]);
+    const variantsWithStock = normalizeVariantDefaults(normalizedVariants, stock);
     const allProductImages = [primaryImg, ...addlImgs].filter(Boolean);
 
     const productOverview = typeof body.productOverview === 'string' ? body.productOverview.trim() : (body.description || '');
@@ -981,7 +1015,7 @@ export const createProduct = async (req, res) => {
       additionalImages: addlImgs,
       productImages: allProductImages,
       attributes: normalizedAttributes,
-      variants: normalizedVariants,
+      variants: variantsWithStock,
       specifications: body.specifications || {},
       isFeatured: body.isFeatured === true,
       isBestSeller: body.isBestSeller === true,
@@ -1185,6 +1219,12 @@ export const updateProduct = async (req, res) => {
         if (body.stock !== undefined) prod.stock = parseStockQuantity(body.stock);
         if (body.inStock !== undefined) prod.inStock = body.inStock === true;
         else if (body.stock !== undefined) prod.inStock = prod.stock === null ? null : prod.stock > 0;
+        prod.variants = normalizeVariantDefaults(
+          (prod.variants || []).map(variant => (
+            typeof variant.toObject === 'function' ? variant.toObject() : variant
+          )),
+          prod.stock
+        );
         prod.slug = slugify(`${nextName}-${category.slug}-${brand?.slug || 'unbranded'}`);
         const duplicateSlug = await Product.exists({ _id: { $ne: prod._id }, slug: prod.slug });
         if (duplicateSlug) prod.slug = `${prod.slug}-${String(prod._id).slice(-6)}`;
@@ -1259,6 +1299,7 @@ export const updateProduct = async (req, res) => {
       updated.stock = parseStockQuantity(body.stock);
       updated.inStock = updated.stock === null ? null : updated.stock > 0;
     }
+    updated.variants = normalizeVariantDefaults(updated.variants, updated.stock);
     updated.slug = slugify(`${nextName}-${category.slug}-${brand?.slug || 'unbranded'}`);
     if (prods.some((item, index) => index !== idx && item.slug === updated.slug)) {
       updated.slug = `${updated.slug}-${String(prods[idx]._id).slice(-6)}`;
@@ -1315,13 +1356,17 @@ export const updateProductStock = async (req, res) => {
   try {
     if (!requireDatabase(res)) return;
     const stock = parseStockQuantity(req.body?.stock);
-    const product = await Product.findOneAndUpdate(
-      productLookup(req.params.id),
-      { $set: { stock, inStock: stock > 0 } },
-      { new: true, runValidators: true }
-    );
+    const product = await Product.findOne(productLookup(req.params.id));
     if (!product) return res.status(404).json({ message: 'Product not found' });
-    return res.json(withOriginalPrice(product.toObject()));
+    product.stock = stock;
+    product.inStock = stock > 0;
+    if (Array.isArray(product.variants) && product.variants.length > 0) {
+      product.variants.forEach(variant => {
+        variant.stock = stock;
+      });
+    }
+    const saved = await product.save();
+    return res.json(withOriginalPrice(saved.toObject()));
   } catch (error) {
     return res.status(error.status || 500).json({ message: error.message });
   }
@@ -1390,11 +1435,13 @@ export const bulkUpdateProductsPricingStock = async (req, res) => {
           continue;
         }
 
-        const updated = await Product.findByIdAndUpdate(
-          product._id,
-          { $set: update },
-          { new: true, runValidators: true }
-        );
+        if (update.stock !== undefined && Array.isArray(product.variants) && product.variants.length > 0) {
+          product.variants.forEach(variant => {
+            variant.stock = update.stock;
+          });
+        }
+        product.set(update);
+        const updated = await product.save();
         if (updated) {
           updatedProducts.push(withOriginalPrice(updated.toObject()));
         }
