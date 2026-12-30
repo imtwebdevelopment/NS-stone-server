@@ -1,5 +1,13 @@
 import mongoose from 'mongoose';
 
+const subcategorySchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    image: { type: String, default: '' }
+  },
+  { _id: true }
+);
+
 const categorySchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
@@ -7,6 +15,7 @@ const categorySchema = new mongoose.Schema(
     description: { type: String, default: '' },
     image: { type: String, default: '' },
     imageId: { type: mongoose.Schema.Types.ObjectId, ref: 'images.files', default: null },
+    subcategories: { type: [subcategorySchema], default: [] },
     displayOrder: { type: Number, default: 0 },
     itemCount: { type: Number, default: 0 },
     seoTitle: { type: String, default: '' },

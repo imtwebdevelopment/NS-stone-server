@@ -25,6 +25,45 @@ const requireDatabase = res => {
 };
 const categoryImageUrl = category => `/api/categories/${category._id}/image`;
 
+// Admin listings return the image endpoint URL rather than the stored base64 data.
+// Never overwrite the stored image with that endpoint URL when a category is saved.
+const isCategoryImageEndpointUrl = value => {
+  if (typeof value !== 'string') return false;
+  return /^(https?:\/\/[^/]+)?\/api\/categories\/[^/]+\/image(\?.*)?$/i.test(value.trim());
+};
+
+const normalizeCategorySubcategories = category => ({
+  ...category,
+  subcategories: Array.isArray(category.subcategories) ? category.subcategories : []
+});
+
+const normalizeSubcategories = async rawList => {
+  if (!Array.isArray(rawList)) return [];
+  const results = [];
+  const seenNames = new Set();
+  for (const item of rawList) {
+    const name = cleanName(typeof item === 'string' ? item : item?.name);
+    if (!name) continue;
+    const nameKey = name.toLowerCase();
+    if (seenNames.has(nameKey)) continue;
+    seenNames.add(nameKey);
+    let image = typeof item === 'object' && item?.image ? String(item.image).trim() : '';
+    if (image && image.startsWith('data:image/') && !image.startsWith('data:image/webp')) {
+      try {
+        image = await convertDataUriToWebP(image);
+      } catch {
+        // Keep original data URI if conversion fails
+      }
+    }
+    const entry = { name, image };
+    if (item && typeof item === 'object' && item._id && mongoose.isValidObjectId(item._id)) {
+      entry._id = item._id;
+    }
+    results.push(entry);
+  }
+  return results;
+};
+
 const getLocalCategories = () => {
   try {
     if (fs.existsSync(categoriesFilePath)) {
@@ -66,7 +105,7 @@ export const getCategories = async (req, res) => {
 
       if (!isAdmin) {
         return res.json(categories.map(category => ({
-          ...category,
+          ...normalizeCategorySubcategories(category),
           image: categoryImageUrl(category)
         })));
       }
@@ -109,7 +148,7 @@ export const getCategories = async (req, res) => {
         }, 0);
         const brandCount = brandCountMap.get(catIdStr) || 0;
         return {
-          ...cat,
+          ...normalizeCategorySubcategories(cat),
           image: categoryImageUrl(cat),
           itemCount,
           brandCount
@@ -134,7 +173,7 @@ export const getCategories = async (req, res) => {
 
     const localBrands = getLocalBrands();
     const result = localCats.map(cat => ({
-      ...cat,
+      ...normalizeCategorySubcategories(cat),
       itemCount: localProducts.filter(p =>
         p.category === cat.slug || p.category === cat.name || p.categoryRef === cat._id
       ).length,
@@ -224,6 +263,7 @@ export const createCategory = async (req, res) => {
       slug,
       description = '',
       image = '',
+      subcategories = [],
       displayOrder = 0,
       seoTitle = '',
       seoDescription = '',
@@ -238,6 +278,7 @@ export const createCategory = async (req, res) => {
     const cleanSlug = slugify(slug || categoryName);
     if (!cleanSlug) return res.status(400).json({ message: 'Category slug is invalid' });
     const convertedImage = image ? await convertDataUriToWebP(image) : image;
+    const normalizedSubcategories = await normalizeSubcategories(subcategories);
 
     // MongoDB check
     if (Category.db?.readyState === 1) {
@@ -259,6 +300,7 @@ export const createCategory = async (req, res) => {
         ...(convertedImage && convertedImage.startsWith('data:image/webp')
           ? { imageMimeType: 'image/webp', imageStorageType: 'base64' }
           : {}),
+        subcategories: normalizedSubcategories,
         displayOrder: Number(displayOrder) || 0,
         seoTitle,
         seoDescription,
@@ -281,6 +323,7 @@ export const createCategory = async (req, res) => {
       slug: cleanSlug,
       description,
       image,
+      subcategories: normalizedSubcategories,
       displayOrder: Number(displayOrder) || 0,
       seoTitle,
       seoDescription,
@@ -305,8 +348,11 @@ export const updateCategory = async (req, res) => {
   try {
     if (!requireDatabase(res)) return;
     const { id } = req.params;
-    const { name, slug, description, image, displayOrder, seoTitle, seoDescription, isActive } = req.body;
-    const convertedImage = image !== undefined ? await convertDataUriToWebP(image) : undefined;
+    const { name, slug, description, image, subcategories, displayOrder, seoTitle, seoDescription, isActive } = req.body;
+    const convertedImage = image !== undefined && !isCategoryImageEndpointUrl(image)
+      ? await convertDataUriToWebP(image)
+      : undefined;
+    const normalizedSubcategories = subcategories !== undefined ? await normalizeSubcategories(subcategories) : undefined;
 
     if (Category.db?.readyState === 1) {
       const filter = {
@@ -354,6 +400,7 @@ export const updateCategory = async (req, res) => {
               cat.imageStorageType = 'base64';
             }
           }
+          if (normalizedSubcategories !== undefined) cat.subcategories = normalizedSubcategories;
           if (displayOrder !== undefined) cat.displayOrder = Number(displayOrder);
           if (seoTitle !== undefined) cat.seoTitle = seoTitle;
           if (seoDescription !== undefined) cat.seoDescription = seoDescription;
@@ -398,7 +445,8 @@ export const updateCategory = async (req, res) => {
     local[idx].name = nextName;
     local[idx].slug = nextSlug;
     if (description !== undefined) local[idx].description = description;
-    if (image !== undefined) local[idx].image = image;
+    if (image !== undefined && !isCategoryImageEndpointUrl(image)) local[idx].image = image;
+    if (normalizedSubcategories !== undefined) local[idx].subcategories = normalizedSubcategories;
     if (displayOrder !== undefined) local[idx].displayOrder = Number(displayOrder);
     if (seoTitle !== undefined) local[idx].seoTitle = seoTitle;
     if (seoDescription !== undefined) local[idx].seoDescription = seoDescription;

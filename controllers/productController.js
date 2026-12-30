@@ -259,7 +259,7 @@ const parseShippingReturns = val => {
 export const getCategoryFilters = async (req, res) => {
   try {
     if (!requireDatabase(res)) return;
-    const { category, brand, search, inStock } = req.query;
+    const { category, subcategory, brand, search, inStock } = req.query;
 
     if (Product.db?.readyState !== 1) {
       return res.json({ brands: [], attributes: [] });
@@ -290,6 +290,13 @@ export const getCategoryFilters = async (req, res) => {
     const baseAnd = [];
     if (inactiveCategories.length) baseAnd.push({ categoryRef: { $nin: inactiveCategories } });
     if (inactiveBrands.length) baseAnd.push({ brandRef: { $nin: inactiveBrands } });
+
+    if (subcategory && String(subcategory).trim() && String(subcategory).trim().toLowerCase() !== 'all') {
+      const escapedSub = String(subcategory).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const subCond = { subcategory: { $regex: `^${escapedSub}$`, $options: 'i' } };
+      match.$and.push(subCond);
+      baseAnd.push(subCond);
+    }
 
     if (brand && brand !== 'All Brands') {
       const escapedBrand = String(brand).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -411,6 +418,7 @@ export const getProducts = async (req, res) => {
     const {
       search,
       category,
+      subcategory,
       brand,
       minPrice,
       maxPrice,
@@ -449,6 +457,7 @@ export const getProducts = async (req, res) => {
             { name: { $regex: escapedSearch, $options: 'i' } },
             { brand: { $regex: escapedSearch, $options: 'i' } },
             { category: { $regex: escapedSearch, $options: 'i' } },
+            { subcategory: { $regex: escapedSearch, $options: 'i' } },
             { sku: { $regex: escapedSearch, $options: 'i' } },
             { seoKeywords: { $regex: escapedSearch, $options: 'i' } }
           ];
@@ -463,6 +472,15 @@ export const getProducts = async (req, res) => {
               ...(categoryDoc ? [{ categoryRef: categoryDoc._id }, { category: categoryDoc.slug }, { category: categoryDoc.name }] : []),
               { category: { $regex: `^${escapedCategory}$`, $options: 'i' } }
             ]
+          });
+        }
+
+        if (subcategory && String(subcategory).trim() && String(subcategory).trim().toLowerCase() !== 'all') {
+          const cleanSub = String(subcategory).trim();
+          const escapedSub = cleanSub.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          query.$and = query.$and || [];
+          query.$and.push({
+            subcategory: { $regex: `^${escapedSub}$`, $options: 'i' }
           });
         }
 
@@ -550,7 +568,7 @@ export const getProducts = async (req, res) => {
             .populate('brandRef', 'name slug');
         } else if (isCard) {
           productQuery
-            .select('name slug sku category categoryRef brand brandRef isActive shortDescription seoKeywords price originalPrice discountPrice discountPercentage deliveryCharge stock image rating reviewsCount isBestSeller variants._id variants.name variants.attributes variants.size variants.weight variants.color variants.colorName variants.colorHex variants.price variants.originalPrice variants.mrp variants.stock variants.sku variants.isActive')
+            .select('name slug sku category subcategory categoryRef brand brandRef isActive shortDescription seoKeywords price originalPrice discountPrice discountPercentage deliveryCharge stock image rating reviewsCount isBestSeller variants._id variants.name variants.attributes variants.size variants.weight variants.color variants.colorName variants.colorHex variants.price variants.originalPrice variants.mrp variants.stock variants.sku variants.isActive')
             .populate('categoryRef', 'name slug')
             .populate('brandRef', 'name slug');
         } else if (isAdminList) {
@@ -560,6 +578,7 @@ export const getProducts = async (req, res) => {
               slug: 1,
               sku: 1,
               category: 1,
+              subcategory: 1,
               categoryRef: 1,
               brand: 1,
               brandRef: 1,
@@ -619,6 +638,7 @@ export const getProducts = async (req, res) => {
                 slug: obj.slug,
                 sku: obj.sku,
                 category: obj.category,
+                subcategory: obj.subcategory || '',
                 categoryRef: obj.categoryRef,
                 categoryName: product.categoryRef?.name || obj.category,
                 brand: obj.brand,
@@ -670,6 +690,7 @@ export const getProducts = async (req, res) => {
           (p.name && p.name.toLowerCase().includes(q)) ||
           (p.brand && p.brand.toLowerCase().includes(q)) ||
           (p.category && p.category.toLowerCase().includes(q)) ||
+          (p.subcategory && p.subcategory.toLowerCase().includes(q)) ||
           (p.sku && p.sku.toLowerCase().includes(q)) ||
           (p.seoKeywords && p.seoKeywords.toLowerCase().includes(q))
       );
@@ -680,6 +701,11 @@ export const getProducts = async (req, res) => {
       items = items.filter(
         p => (p.category && p.category.toLowerCase() === catLower) || (p.category && p.category.toLowerCase().includes(catLower))
       );
+    }
+
+    if (subcategory && String(subcategory).trim() && String(subcategory).trim().toLowerCase() !== 'all') {
+      const subLower = String(subcategory).trim().toLowerCase();
+      items = items.filter(p => p.subcategory && p.subcategory.trim().toLowerCase() === subLower);
     }
 
     if (brand && brand !== 'All Brands' && brand !== 'all') {
