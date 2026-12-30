@@ -17,6 +17,7 @@ import imageRoutes from './routes/imageRoutes.js';
 import enquiryRoutes from './routes/enquiryRoutes.js';
 import customerRoutes from './routes/customerRoutes.js';
 import pincodeRoutes from './routes/pincodeRoutes.js';
+import couponRoutes from './routes/couponRoutes.js';
 import { seedAdmin } from './controllers/authController.js';
 
 dotenv.config({ path: fileURLToPath(new URL('./.env', import.meta.url)) });
@@ -145,6 +146,7 @@ app.use('/api/enquiries', enquiryRoutes);
 app.use('/api/admin/enquiries', enquiryRoutes); // Alias for direct admin access
 app.use('/api/admin/customers', customerRoutes);
 app.use('/api/pincodes', pincodeRoutes);
+app.use('/api/coupons', couponRoutes);
 
 // Contact endpoint - saves to Enquiry model as well
 app.post('/api/contact', async (req, res, next) => {
@@ -160,45 +162,6 @@ app.post('/api/contact', async (req, res, next) => {
   } catch (err) {
     next(err);
   }
-});
-
-// Coupon validation
-app.post('/api/coupons/validate', (req, res) => {
-  const { code, cartTotal = 0 } = req.body;
-  const cleanCode = (code || '').trim().toUpperCase();
-
-  const coupons = {
-    'STONE10': { discountPercent: 10, minOrder: 999, maxDiscount: 1000 },
-    'WELCOME100': { discountFlat: 100, minOrder: 1499 },
-    'PREMIUM15': { discountPercent: 15, minOrder: 4999, maxDiscount: 2500 }
-  };
-
-  const coupon = coupons[cleanCode];
-  if (!coupon) {
-    return res.status(400).json({ valid: false, message: 'Invalid coupon code' });
-  }
-
-  if (cartTotal < coupon.minOrder) {
-    return res.status(400).json({
-      valid: false,
-      message: `Minimum order value of ₹${coupon.minOrder.toLocaleString('en-IN')} required for this coupon`
-    });
-  }
-
-  let discount = 0;
-  if (coupon.discountPercent) {
-    discount = Math.round((cartTotal * coupon.discountPercent) / 100);
-    if (coupon.maxDiscount && discount > coupon.maxDiscount) discount = coupon.maxDiscount;
-  } else if (coupon.discountFlat) {
-    discount = coupon.discountFlat;
-  }
-
-  res.json({
-    valid: true,
-    code: cleanCode,
-    discount,
-    message: `Coupon applied! You saved ₹${discount.toLocaleString('en-IN')}`
-  });
 });
 
 app.get('/api/health', (req, res) => {

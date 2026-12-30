@@ -8,6 +8,7 @@ import { withOriginalPrice } from '../utils/productPricing.js';
 import { isValidStockQuantity } from '../utils/productStock.js';
 import { changeProductStock, runWithInventoryTransaction } from '../services/inventoryService.js';
 import { calculateDeliveryQuote } from '../services/deliveryService.js';
+import Coupon, { calculateCouponDiscount, isCouponExpired } from '../models/Coupon.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -268,23 +269,22 @@ export const createOrder = async (req, res) => {
       }
       const finalShipping = Math.max(0, Number(deliveryQuote.deliveryCharge) || 0);
 
-      // Independently validate coupon discount if couponCode is supplied
+      // Independently validate coupon discount if couponCode is supplied (registered/logged-in users only)
       const cleanCoupon = String(couponCode || '').trim().toUpperCase();
-      const couponRules = {
-        STONE10: { discountPercent: 10, minOrder: 999, maxDiscount: 1000 },
-        WELCOME100: { discountFlat: 100, minOrder: 1499 },
-        PREMIUM15: { discountPercent: 15, minOrder: 4999, maxDiscount: 2500 }
-      };
       let finalDiscount = 0;
-      if (cleanCoupon && couponRules[cleanCoupon]) {
-        const rule = couponRules[cleanCoupon];
-        if (computedItemsPrice >= rule.minOrder) {
-          finalDiscount = rule.discountPercent
-            ? Math.min(Math.round((computedItemsPrice * rule.discountPercent) / 100), rule.maxDiscount || Infinity)
-            : (rule.discountFlat || 0);
+      let appliedCouponCode = '';
+      if (cleanCoupon && effectiveUserId) {
+        const couponQuery = Coupon.findOne({ code: cleanCoupon, isActive: true });
+        if (session) couponQuery.session(session);
+        const couponDoc = await couponQuery.lean();
+        if (
+          couponDoc &&
+          !isCouponExpired(couponDoc) &&
+          computedItemsPrice >= (Number(couponDoc.minOrderAmount) || 0)
+        ) {
+          finalDiscount = calculateCouponDiscount(couponDoc, computedItemsPrice);
+          appliedCouponCode = couponDoc.code;
         }
-      } else {
-        finalDiscount = Math.min(requestedDiscount, computedItemsPrice);
       }
 
       return {
@@ -303,7 +303,7 @@ export const createOrder = async (req, res) => {
           itemsPrice: computedItemsPrice,
           shippingPrice: finalShipping,
           discountAmount: finalDiscount,
-          couponCode: cleanCoupon,
+          couponCode: appliedCouponCode,
           totalPrice: Math.max(0, computedItemsPrice + finalShipping - finalDiscount),
           deliveryDetails: {
             zoneName: deliveryQuote.zoneName || '',
