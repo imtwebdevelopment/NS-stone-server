@@ -5,7 +5,7 @@ import mongoose from 'mongoose';
 import Product from '../models/Product.js';
 import Category from '../models/Category.js';
 import Brand from '../models/Brand.js';
-import { optionalNumber, parseProductPricing, parseProductBestPrice, withOriginalPrice } from '../utils/productPricing.js';
+import { optionalNumber, parseProductPricing, parseProductBestPriceTiers, withOriginalPrice } from '../utils/productPricing.js';
 import { INITIAL_PRODUCT_STOCK, parseStockQuantity } from '../utils/productStock.js';
 import { isProductListIndexReady } from '../config/db.js';
 import {
@@ -587,7 +587,7 @@ export const getProducts = async (req, res) => {
             .populate('brandRef', 'name slug');
         } else if (isCard) {
           productQuery
-            .select('name slug sku category subcategory categoryRef brand brandRef isActive shortDescription seoKeywords price originalPrice discountPrice discountPercentage bestPrice bestPriceUnits deliveryCharge stock image rating reviewsCount isBestSeller variants._id variants.name variants.attributes variants.size variants.weight variants.color variants.colorName variants.colorHex variants.price variants.originalPrice variants.mrp variants.stock variants.sku variants.isActive')
+            .select('name slug sku category subcategory categoryRef brand brandRef isActive shortDescription seoKeywords price originalPrice discountPrice discountPercentage bestPrice bestPriceUnits bestPriceTiers deliveryCharge stock image rating reviewsCount isBestSeller variants._id variants.name variants.attributes variants.size variants.weight variants.color variants.colorName variants.colorHex variants.price variants.originalPrice variants.mrp variants.stock variants.sku variants.isActive')
             .populate('categoryRef', 'name slug')
             .populate('brandRef', 'name slug');
         } else if (isAdminList) {
@@ -609,6 +609,7 @@ export const getProducts = async (req, res) => {
               discountPercentage: 1,
               bestPrice: 1,
               bestPriceUnits: 1,
+              bestPriceTiers: 1,
               deliveryCharge: 1,
               shortDescription: 1,
               seoKeywords: 1,
@@ -705,6 +706,7 @@ export const getProducts = async (req, res) => {
                 discountPercentage: obj.discountPercentage,
                 bestPrice: obj.bestPrice,
                 bestPriceUnits: obj.bestPriceUnits,
+                bestPriceTiers: obj.bestPriceTiers || [],
                 deliveryCharge: obj.deliveryCharge ?? 0,
                 shortDescription: obj.shortDescription || '',
                 seoKeywords: obj.seoKeywords || '',
@@ -976,10 +978,10 @@ export const createProduct = async (req, res) => {
       body.originalPrice !== undefined ? body.originalPrice : body.price,
       body.discountPrice !== undefined ? body.discountPrice : body.offerPrice
     );
-    const bestPricePricing = parseProductBestPrice(
-      body.bestPrice,
-      body.bestPriceUnits,
-      pricing.discountPrice ?? pricing.originalPrice
+    const bestPricePricing = parseProductBestPriceTiers(
+      body.bestPriceTiers,
+      pricing.discountPrice ?? pricing.originalPrice,
+      { bestPrice: body.bestPrice, bestPriceUnits: body.bestPriceUnits }
     );
     const stock = body.stock === undefined || body.stock === null || body.stock === ''
       ? INITIAL_PRODUCT_STOCK
@@ -1234,15 +1236,23 @@ export const updateProduct = async (req, res) => {
         prod.discountPercentage = discountPercentage;
 
         const effectiveSellingPrice = pricing.discountPrice ?? pricing.originalPrice;
-        if (body.bestPrice !== undefined || body.bestPriceUnits !== undefined) {
-          const bestPricePricing = parseProductBestPrice(
-            body.bestPrice !== undefined ? body.bestPrice : prod.bestPrice,
-            body.bestPriceUnits !== undefined ? body.bestPriceUnits : prod.bestPriceUnits,
-            effectiveSellingPrice
+        const hasBestPriceInput = body.bestPriceTiers !== undefined ||
+          body.bestPrice !== undefined ||
+          body.bestPriceUnits !== undefined;
+        if (hasBestPriceInput) {
+          const bestPricePricing = parseProductBestPriceTiers(
+            body.bestPriceTiers,
+            effectiveSellingPrice,
+            {
+              bestPrice: body.bestPrice !== undefined ? body.bestPrice : prod.bestPrice,
+              bestPriceUnits: body.bestPriceUnits !== undefined ? body.bestPriceUnits : prod.bestPriceUnits
+            }
           );
+          prod.bestPriceTiers = bestPricePricing.bestPriceTiers;
           prod.bestPrice = bestPricePricing.bestPrice;
           prod.bestPriceUnits = bestPricePricing.bestPriceUnits;
         } else if (prod.bestPrice != null && Number(prod.bestPrice) > effectiveSellingPrice) {
+          prod.bestPriceTiers = [];
           prod.bestPrice = null;
           prod.bestPriceUnits = null;
         }
@@ -1330,15 +1340,23 @@ export const updateProduct = async (req, res) => {
     updated.discountPercentage = discountPercentage;
 
     const localEffectiveSellingPrice = pricing.discountPrice ?? pricing.originalPrice;
-    if (body.bestPrice !== undefined || body.bestPriceUnits !== undefined) {
-      const bestPricePricing = parseProductBestPrice(
-        body.bestPrice !== undefined ? body.bestPrice : prods[idx].bestPrice,
-        body.bestPriceUnits !== undefined ? body.bestPriceUnits : prods[idx].bestPriceUnits,
-        localEffectiveSellingPrice
+    const hasLocalBestPriceInput = body.bestPriceTiers !== undefined ||
+      body.bestPrice !== undefined ||
+      body.bestPriceUnits !== undefined;
+    if (hasLocalBestPriceInput) {
+      const bestPricePricing = parseProductBestPriceTiers(
+        body.bestPriceTiers,
+        localEffectiveSellingPrice,
+        {
+          bestPrice: body.bestPrice !== undefined ? body.bestPrice : prods[idx].bestPrice,
+          bestPriceUnits: body.bestPriceUnits !== undefined ? body.bestPriceUnits : prods[idx].bestPriceUnits
+        }
       );
+      updated.bestPriceTiers = bestPricePricing.bestPriceTiers;
       updated.bestPrice = bestPricePricing.bestPrice;
       updated.bestPriceUnits = bestPricePricing.bestPriceUnits;
     } else if (updated.bestPrice != null && Number(updated.bestPrice) > localEffectiveSellingPrice) {
+      updated.bestPriceTiers = [];
       updated.bestPrice = null;
       updated.bestPriceUnits = null;
     }

@@ -17,6 +17,14 @@ const productAttributeOptionSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const bestPriceTierSchema = new mongoose.Schema(
+  {
+    units: { type: Number, required: true, min: 1 },
+    price: { type: Number, required: true, min: 0 }
+  },
+  { _id: false }
+);
+
 const productAttributeSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
@@ -93,6 +101,7 @@ const productSchema = new mongoose.Schema(
     discountPercentage: { type: Number, min: 0, max: 100, default: null },
     bestPrice: { type: Number, min: 0, default: null },
     bestPriceUnits: { type: Number, min: 1, default: null },
+    bestPriceTiers: { type: [bestPriceTierSchema], default: [] },
     mrp: { type: Number, min: 0, default: null },
     discount: { type: Number, default: 0 },
     deliveryCharge: { type: Number, min: 0, default: 0 },

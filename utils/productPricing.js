@@ -32,37 +32,96 @@ export const parseProductPricing = (originalPriceInput, discountPriceInput) => {
   return { originalPrice, price: originalPrice, discountPrice, discountPercentage };
 };
 
-export const parseProductBestPrice = (bestPriceInput, bestPriceUnitsInput, maxSellingPriceInput) => {
-  const bestPrice = optionalNumber(bestPriceInput, 'Best Price');
-  const bestPriceUnits = optionalNumber(bestPriceUnitsInput, 'Units', { integer: true });
+const validateBestPriceTier = (unitsInput, priceInput, maxSellingPriceInput, label) => {
+  const units = optionalNumber(unitsInput, `${label} Units`, { integer: true });
+  const price = optionalNumber(priceInput, `${label} Best Price`);
+  if (units === null || units <= 0) {
+    const error = new Error(`${label}: Units must be a positive whole number`);
+    error.status = 400;
+    throw error;
+  }
+  if (price === null || price <= 0) {
+    const error = new Error(`${label}: Best Price must be a positive number`);
+    error.status = 400;
+    throw error;
+  }
+  const maxPrice = Number(maxSellingPriceInput);
+  if (Number.isFinite(maxPrice) && maxPrice > 0 && price > maxPrice) {
+    const error = new Error(`${label}: Best Price cannot be greater than the selling price`);
+    error.status = 400;
+    throw error;
+  }
+  return { units, price };
+};
 
-  if (bestPrice !== null && bestPrice <= 0) {
-    const error = new Error('Best Price must be a positive number');
-    error.status = 400;
-    throw error;
+export const parseProductBestPriceTiers = (
+  tiersInput,
+  maxSellingPriceInput,
+  legacySingle = {}
+) => {
+  let normalized = [];
+
+  if (Array.isArray(tiersInput)) {
+    normalized = tiersInput
+      .map((tier, index) => {
+        const unitsRaw = tier?.units ?? tier?.minQty ?? tier?.minQuantity;
+        const priceRaw = tier?.price ?? tier?.bestPrice ?? tier?.unitPrice;
+        const unitsEmpty = unitsRaw === null || unitsRaw === undefined || unitsRaw === '';
+        const priceEmpty = priceRaw === null || priceRaw === undefined || priceRaw === '';
+        if (unitsEmpty && priceEmpty) return null;
+        const label = `Best Price option ${index + 1}`;
+        if (unitsEmpty || priceEmpty) {
+          const error = new Error(`${label}: enter both Units and Best Price`);
+          error.status = 400;
+          throw error;
+        }
+        return validateBestPriceTier(unitsRaw, priceRaw, maxSellingPriceInput, label);
+      })
+      .filter(Boolean);
+  } else {
+    const bestPrice = optionalNumber(legacySingle.bestPrice, 'Best Price');
+    const bestPriceUnits = optionalNumber(legacySingle.bestPriceUnits, 'Units', { integer: true });
+    if (bestPrice === null) {
+      if (bestPriceUnits !== null) {
+        const error = new Error('Units can only be set when Best Price is provided');
+        error.status = 400;
+        throw error;
+      }
+    } else {
+      normalized = [validateBestPriceTier(
+        bestPriceUnits,
+        bestPrice,
+        maxSellingPriceInput,
+        'Best Price'
+      )];
+    }
   }
-  if (bestPriceUnits !== null && bestPriceUnits <= 0) {
-    const error = new Error('Units must be a positive whole number');
-    error.status = 400;
-    throw error;
-  }
-  if (bestPrice === null) {
-    if (bestPriceUnits !== null) {
-      const error = new Error('Units can only be set when Best Price is provided');
+
+  normalized.sort((a, b) => a.units - b.units);
+  const seenUnits = new Set();
+  for (const tier of normalized) {
+    if (seenUnits.has(tier.units)) {
+      const error = new Error(`Duplicate Units value: ${tier.units}. Each Best Price option must use a unique Units quantity`);
       error.status = 400;
       throw error;
     }
-    return { bestPrice: null, bestPriceUnits: null };
+    seenUnits.add(tier.units);
   }
 
-  const maxPrice = Number(maxSellingPriceInput);
-  if (Number.isFinite(maxPrice) && maxPrice > 0 && bestPrice > maxPrice) {
-    const error = new Error('Best Price cannot be greater than the selling price');
-    error.status = 400;
-    throw error;
+  if (normalized.length === 0) {
+    return { bestPriceTiers: [], bestPrice: null, bestPriceUnits: null };
   }
 
-  return { bestPrice, bestPriceUnits };
+  const bestTier = normalized.reduce((best, current) =>
+    current.price < best.price || (current.price === best.price && current.units < best.units)
+      ? current
+      : best
+  );
+  return {
+    bestPriceTiers: normalized,
+    bestPrice: bestTier.price,
+    bestPriceUnits: bestTier.units
+  };
 };
 
 export const withOriginalPrice = product => {
