@@ -124,6 +124,42 @@ export const parseProductBestPriceTiers = (
   };
 };
 
+export const getProductBestPriceTiers = product => {
+  const rawTiers = Array.isArray(product?.bestPriceTiers) ? product.bestPriceTiers : [];
+  const normalized = rawTiers
+    .map(tier => ({
+      units: Number(tier?.units ?? tier?.minQty ?? tier?.minQuantity),
+      price: Number(tier?.price ?? tier?.bestPrice ?? tier?.unitPrice)
+    }))
+    .filter(tier => Number.isSafeInteger(tier.units) && tier.units > 0 && Number.isFinite(tier.price) && tier.price > 0)
+    .sort((a, b) => a.units - b.units);
+  if (normalized.length > 0) return normalized;
+
+  const legacyPrice = Number(product?.bestPrice);
+  const legacyUnits = Number(product?.bestPriceUnits);
+  if (
+    product?.bestPrice != null &&
+    product.bestPrice !== '' &&
+    Number.isFinite(legacyPrice) &&
+    legacyPrice > 0 &&
+    Number.isSafeInteger(legacyUnits) &&
+    legacyUnits > 0
+  ) {
+    return [{ units: legacyUnits, price: legacyPrice }];
+  }
+  return [];
+};
+
+export const getBestPriceForQuantity = (product, quantity, baseUnitPrice) => {
+  const base = Number(baseUnitPrice);
+  if (!Number.isFinite(base) || base <= 0) return base;
+  const qty = Number(quantity);
+  if (!Number.isFinite(qty) || qty <= 0) return base;
+  const applicableTiers = getProductBestPriceTiers(product).filter(tier => tier.units <= qty);
+  if (applicableTiers.length === 0) return base;
+  return Math.min(base, ...applicableTiers.map(tier => tier.price));
+};
+
 export const withOriginalPrice = product => {
   const rawOriginalPrice = product.originalPrice ?? product.price;
   const parsedOriginalPrice = Number(rawOriginalPrice);

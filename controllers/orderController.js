@@ -4,7 +4,7 @@ import { fileURLToPath } from 'url';
 import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import Product from '../models/Product.js';
-import { withOriginalPrice } from '../utils/productPricing.js';
+import { withOriginalPrice, getBestPriceForQuantity } from '../utils/productPricing.js';
 import { isValidStockQuantity } from '../utils/productStock.js';
 import { changeProductStock, runWithInventoryTransaction } from '../services/inventoryService.js';
 import { calculateDeliveryQuote } from '../services/deliveryService.js';
@@ -102,12 +102,13 @@ const loadOrderProducts = async (lines, session) => Promise.all(lines.map(async 
 
   const normalizedProduct = withOriginalPrice(product);
   const basePrice = normalizedProduct.discountPrice ?? normalizedProduct.originalPrice;
-  const price = matchedVariant && matchedVariant.price != null && Number.isFinite(Number(matchedVariant.price)) && Number(matchedVariant.price) > 0
+  const baseUnitPrice = matchedVariant && matchedVariant.price != null && Number.isFinite(Number(matchedVariant.price)) && Number(matchedVariant.price) > 0
     ? Number(matchedVariant.price)
     : basePrice;
-  if (!Number.isFinite(price) || price <= 0) {
+  if (!Number.isFinite(baseUnitPrice) || baseUnitPrice <= 0) {
     throw createHttpError(`A current price is unavailable for ${product.name}.`, 409);
   }
+  const price = getBestPriceForQuantity(product, line.quantity, baseUnitPrice);
 
   const variantLabel = matchedVariant
     ? [matchedVariant.name, matchedVariant.size || matchedVariant.weight].filter(Boolean).join(' – ')
