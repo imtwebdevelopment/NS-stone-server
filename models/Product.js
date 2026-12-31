@@ -91,6 +91,8 @@ const productSchema = new mongoose.Schema(
     originalPrice: { type: Number, min: 0, default: null },
     discountPrice: { type: Number, min: 0, default: null },
     discountPercentage: { type: Number, min: 0, max: 100, default: null },
+    bestPrice: { type: Number, min: 0, default: null },
+    bestPriceUnits: { type: Number, min: 1, default: null },
     mrp: { type: Number, min: 0, default: null },
     discount: { type: Number, default: 0 },
     deliveryCharge: { type: Number, min: 0, default: 0 },

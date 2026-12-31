@@ -32,6 +32,39 @@ export const parseProductPricing = (originalPriceInput, discountPriceInput) => {
   return { originalPrice, price: originalPrice, discountPrice, discountPercentage };
 };
 
+export const parseProductBestPrice = (bestPriceInput, bestPriceUnitsInput, maxSellingPriceInput) => {
+  const bestPrice = optionalNumber(bestPriceInput, 'Best Price');
+  const bestPriceUnits = optionalNumber(bestPriceUnitsInput, 'Units', { integer: true });
+
+  if (bestPrice !== null && bestPrice <= 0) {
+    const error = new Error('Best Price must be a positive number');
+    error.status = 400;
+    throw error;
+  }
+  if (bestPriceUnits !== null && bestPriceUnits <= 0) {
+    const error = new Error('Units must be a positive whole number');
+    error.status = 400;
+    throw error;
+  }
+  if (bestPrice === null) {
+    if (bestPriceUnits !== null) {
+      const error = new Error('Units can only be set when Best Price is provided');
+      error.status = 400;
+      throw error;
+    }
+    return { bestPrice: null, bestPriceUnits: null };
+  }
+
+  const maxPrice = Number(maxSellingPriceInput);
+  if (Number.isFinite(maxPrice) && maxPrice > 0 && bestPrice > maxPrice) {
+    const error = new Error('Best Price cannot be greater than the selling price');
+    error.status = 400;
+    throw error;
+  }
+
+  return { bestPrice, bestPriceUnits };
+};
+
 export const withOriginalPrice = product => {
   const rawOriginalPrice = product.originalPrice ?? product.price;
   const parsedOriginalPrice = Number(rawOriginalPrice);
