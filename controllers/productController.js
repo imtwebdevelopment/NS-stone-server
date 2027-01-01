@@ -87,6 +87,30 @@ const normalizeVariantDefaults = (variants, baseStock) => {
   });
 };
 
+const normalizeVariantPricing = (variants, fallbackSellingPrice) => {
+  if (!Array.isArray(variants)) return [];
+  return variants.map((variant, index) => {
+    if (!variant || typeof variant !== 'object') return variant;
+    const ownSellingPrice = toVariantPrice(variant.price);
+    const maxSellingPrice = ownSellingPrice ?? fallbackSellingPrice;
+    let bestPricePricing;
+    try {
+      bestPricePricing = parseProductBestPriceTiers(
+        variant.bestPriceTiers,
+        maxSellingPrice,
+        {
+          bestPrice: variant.bestPrice,
+          bestPriceUnits: variant.bestPriceUnits
+        }
+      );
+    } catch (error) {
+      error.message = `Combination "${variant.name || index + 1}": ${error.message}`;
+      throw error;
+    }
+    return { ...variant, ...bestPricePricing };
+  });
+};
+
 const normalizeAttributesToWebP = async attributes => {
   if (!Array.isArray(attributes)) return [];
   const normalized = await Promise.all(
@@ -587,7 +611,7 @@ export const getProducts = async (req, res) => {
             .populate('brandRef', 'name slug');
         } else if (isCard) {
           productQuery
-            .select('name slug sku category subcategory categoryRef brand brandRef isActive shortDescription seoKeywords price originalPrice discountPrice discountPercentage bestPrice bestPriceUnits bestPriceTiers deliveryCharge freeDeliveryEnabled freeDeliveryMinOrder stock image rating reviewsCount isBestSeller variants._id variants.name variants.attributes variants.size variants.weight variants.color variants.colorName variants.colorHex variants.modelNumber variants.description variants.price variants.originalPrice variants.mrp variants.stock variants.sku variants.isActive')
+            .select('name slug sku category subcategory categoryRef brand brandRef isActive shortDescription seoKeywords price originalPrice discountPrice discountPercentage bestPrice bestPriceUnits bestPriceTiers deliveryCharge freeDeliveryEnabled freeDeliveryMinOrder stock image rating reviewsCount isBestSeller variants._id variants.name variants.attributes variants.size variants.weight variants.color variants.colorName variants.colorHex variants.modelNumber variants.description variants.price variants.originalPrice variants.mrp variants.bestPrice variants.bestPriceUnits variants.bestPriceTiers variants.stock variants.sku variants.isActive')
             .populate('categoryRef', 'name slug')
             .populate('brandRef', 'name slug');
         } else if (isAdminList) {
@@ -1006,7 +1030,11 @@ export const createProduct = async (req, res) => {
       normalizeVariantsToWebP(body.variants),
       normalizeAttributesToWebP(body.attributes)
     ]);
-    const variantsWithStock = normalizeVariantDefaults(normalizedVariants, stock);
+    const variantsWithPricing = normalizeVariantPricing(
+      normalizedVariants,
+      pricing.discountPrice ?? pricing.originalPrice
+    );
+    const variantsWithStock = normalizeVariantDefaults(variantsWithPricing, stock);
     const allProductImages = [primaryImg, ...addlImgs].filter(Boolean);
 
     const productOverview = typeof body.productOverview === 'string' ? body.productOverview.trim() : (body.description || '');
@@ -1294,9 +1322,12 @@ export const updateProduct = async (req, res) => {
         if (body.inStock !== undefined) prod.inStock = body.inStock === true;
         else if (body.stock !== undefined) prod.inStock = prod.stock === null ? null : prod.stock > 0;
         prod.variants = normalizeVariantDefaults(
-          (prod.variants || []).map(variant => (
-            typeof variant.toObject === 'function' ? variant.toObject() : variant
-          )),
+          normalizeVariantPricing(
+            (prod.variants || []).map(variant => (
+              typeof variant.toObject === 'function' ? variant.toObject() : variant
+            )),
+            effectiveSellingPrice
+          ),
           prod.stock
         );
         prod.slug = slugify(`${nextName}-${category.slug}-${brand?.slug || 'unbranded'}`);
@@ -1413,7 +1444,10 @@ export const updateProduct = async (req, res) => {
       updated.stock = parseStockQuantity(body.stock);
       updated.inStock = updated.stock === null ? null : updated.stock > 0;
     }
-    updated.variants = normalizeVariantDefaults(updated.variants, updated.stock);
+    updated.variants = normalizeVariantDefaults(
+      normalizeVariantPricing(updated.variants, localEffectiveSellingPrice),
+      updated.stock
+    );
     updated.slug = slugify(`${nextName}-${category.slug}-${brand?.slug || 'unbranded'}`);
     if (prods.some((item, index) => index !== idx && item.slug === updated.slug)) {
       updated.slug = `${updated.slug}-${String(prods[idx]._id).slice(-6)}`;

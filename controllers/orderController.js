@@ -108,7 +108,7 @@ const loadOrderProducts = async (lines, session) => Promise.all(lines.map(async 
   if (!Number.isFinite(baseUnitPrice) || baseUnitPrice <= 0) {
     throw createHttpError(`A current price is unavailable for ${product.name}.`, 409);
   }
-  const price = getBestPriceForQuantity(product, line.quantity, baseUnitPrice);
+  const price = getBestPriceForQuantity(product, line.quantity, baseUnitPrice, matchedVariant);
 
   const variantLabel = matchedVariant
     ? [matchedVariant.name, matchedVariant.size || matchedVariant.weight].filter(Boolean).join(' – ')

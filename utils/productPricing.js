@@ -146,8 +146,8 @@ export const parseProductFreeDelivery = (input = {}) => {
   return { freeDeliveryEnabled: true, freeDeliveryMinOrder };
 };
 
-export const getProductBestPriceTiers = product => {
-  const rawTiers = Array.isArray(product?.bestPriceTiers) ? product.bestPriceTiers : [];
+const getBestPriceTiersFromSource = source => {
+  const rawTiers = Array.isArray(source?.bestPriceTiers) ? source.bestPriceTiers : [];
   const normalized = rawTiers
     .map(tier => ({
       units: Number(tier?.units ?? tier?.minQty ?? tier?.minQuantity),
@@ -157,11 +157,11 @@ export const getProductBestPriceTiers = product => {
     .sort((a, b) => a.units - b.units);
   if (normalized.length > 0) return normalized;
 
-  const legacyPrice = Number(product?.bestPrice);
-  const legacyUnits = Number(product?.bestPriceUnits);
+  const legacyPrice = Number(source?.bestPrice);
+  const legacyUnits = Number(source?.bestPriceUnits);
   if (
-    product?.bestPrice != null &&
-    product.bestPrice !== '' &&
+    source?.bestPrice != null &&
+    source.bestPrice !== '' &&
     Number.isFinite(legacyPrice) &&
     legacyPrice > 0 &&
     Number.isSafeInteger(legacyUnits) &&
@@ -172,12 +172,18 @@ export const getProductBestPriceTiers = product => {
   return [];
 };
 
-export const getBestPriceForQuantity = (product, quantity, baseUnitPrice) => {
+export const getProductBestPriceTiers = product => getBestPriceTiersFromSource(product);
+
+export const getVariantBestPriceTiers = variant => getBestPriceTiersFromSource(variant);
+
+export const getBestPriceForQuantity = (product, quantity, baseUnitPrice, variant = null) => {
   const base = Number(baseUnitPrice);
   if (!Number.isFinite(base) || base <= 0) return base;
   const qty = Number(quantity);
   if (!Number.isFinite(qty) || qty <= 0) return base;
-  const applicableTiers = getProductBestPriceTiers(product).filter(tier => tier.units <= qty);
+  const variantTiers = getVariantBestPriceTiers(variant);
+  const tiers = variantTiers.length > 0 ? variantTiers : getProductBestPriceTiers(product);
+  const applicableTiers = tiers.filter(tier => tier.units <= qty);
   if (applicableTiers.length === 0) return base;
   return Math.min(base, ...applicableTiers.map(tier => tier.price));
 };

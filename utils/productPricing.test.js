@@ -91,6 +91,23 @@ test('applies the lowest applicable best price tier for a quantity', () => {
   assert.equal(getBestPriceForQuantity({ bestPrice: 185, bestPriceUnits: 5 }, 5, 200), 185);
 });
 
+test('uses combination-specific best price tiers and falls back to product tiers', () => {
+  const product = {
+    bestPriceTiers: [{ units: 10, price: 180 }]
+  };
+  const variant = {
+    bestPriceTiers: [
+      { units: 5, price: 450 },
+      { units: 10, price: 400 }
+    ]
+  };
+  assert.equal(getBestPriceForQuantity(product, 4, 500, variant), 500);
+  assert.equal(getBestPriceForQuantity(product, 5, 500, variant), 450);
+  assert.equal(getBestPriceForQuantity(product, 10, 500, variant), 400);
+  assert.equal(getBestPriceForQuantity(product, 10, 500, { bestPriceTiers: [] }), 180);
+  assert.equal(getBestPriceForQuantity(product, 10, 500), 180);
+});
+
 test('parses product-wise free delivery settings', () => {
   assert.deepEqual(parseProductFreeDelivery({
     freeDeliveryEnabled: false,
