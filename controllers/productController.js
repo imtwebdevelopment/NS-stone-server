@@ -5,7 +5,7 @@ import mongoose from 'mongoose';
 import Product from '../models/Product.js';
 import Category from '../models/Category.js';
 import Brand from '../models/Brand.js';
-import { optionalNumber, parseProductPricing, parseProductBestPriceTiers, withOriginalPrice } from '../utils/productPricing.js';
+import { optionalNumber, parseProductPricing, parseProductBestPriceTiers, parseProductFreeDelivery, withOriginalPrice } from '../utils/productPricing.js';
 import { INITIAL_PRODUCT_STOCK, parseStockQuantity } from '../utils/productStock.js';
 import { isProductListIndexReady } from '../config/db.js';
 import {
@@ -587,7 +587,7 @@ export const getProducts = async (req, res) => {
             .populate('brandRef', 'name slug');
         } else if (isCard) {
           productQuery
-            .select('name slug sku category subcategory categoryRef brand brandRef isActive shortDescription seoKeywords price originalPrice discountPrice discountPercentage bestPrice bestPriceUnits bestPriceTiers deliveryCharge stock image rating reviewsCount isBestSeller variants._id variants.name variants.attributes variants.size variants.weight variants.color variants.colorName variants.colorHex variants.modelNumber variants.description variants.price variants.originalPrice variants.mrp variants.stock variants.sku variants.isActive')
+            .select('name slug sku category subcategory categoryRef brand brandRef isActive shortDescription seoKeywords price originalPrice discountPrice discountPercentage bestPrice bestPriceUnits bestPriceTiers deliveryCharge freeDeliveryEnabled freeDeliveryMinOrder stock image rating reviewsCount isBestSeller variants._id variants.name variants.attributes variants.size variants.weight variants.color variants.colorName variants.colorHex variants.modelNumber variants.description variants.price variants.originalPrice variants.mrp variants.stock variants.sku variants.isActive')
             .populate('categoryRef', 'name slug')
             .populate('brandRef', 'name slug');
         } else if (isAdminList) {
@@ -611,6 +611,8 @@ export const getProducts = async (req, res) => {
               bestPriceUnits: 1,
               bestPriceTiers: 1,
               deliveryCharge: 1,
+              freeDeliveryEnabled: 1,
+              freeDeliveryMinOrder: 1,
               shortDescription: 1,
               seoKeywords: 1,
               createdAt: 1,
@@ -708,6 +710,8 @@ export const getProducts = async (req, res) => {
                 bestPriceUnits: obj.bestPriceUnits,
                 bestPriceTiers: obj.bestPriceTiers || [],
                 deliveryCharge: obj.deliveryCharge ?? 0,
+                freeDeliveryEnabled: obj.freeDeliveryEnabled === true,
+                freeDeliveryMinOrder: obj.freeDeliveryMinOrder ?? null,
                 shortDescription: obj.shortDescription || '',
                 seoKeywords: obj.seoKeywords || '',
                 createdAt: obj.createdAt,
@@ -983,6 +987,10 @@ export const createProduct = async (req, res) => {
       pricing.discountPrice ?? pricing.originalPrice,
       { bestPrice: body.bestPrice, bestPriceUnits: body.bestPriceUnits }
     );
+    const freeDelivery = parseProductFreeDelivery({
+      freeDeliveryEnabled: body.freeDeliveryEnabled,
+      freeDeliveryMinOrder: body.freeDeliveryMinOrder ?? body.freeDeliveryThreshold
+    });
     const stock = body.stock === undefined || body.stock === null || body.stock === ''
       ? INITIAL_PRODUCT_STOCK
       : parseStockQuantity(body.stock);
@@ -1031,6 +1039,7 @@ export const createProduct = async (req, res) => {
       mrp: optionalNumber(body.mrp, 'MRP') ?? (pricing.discountPrice ? pricing.originalPrice : null),
       discount: pricing.discountPercentage ?? 0,
       deliveryCharge: parseDeliveryCharge(body.deliveryCharge),
+      ...freeDelivery,
       stock,
       size: body.size || '',
       weight: body.weight || '',
@@ -1263,6 +1272,24 @@ export const updateProduct = async (req, res) => {
         if (body.deliveryCharge !== undefined) {
           prod.deliveryCharge = parseDeliveryCharge(body.deliveryCharge);
         }
+        if (
+          body.freeDeliveryEnabled !== undefined ||
+          body.freeDeliveryMinOrder !== undefined ||
+          body.freeDeliveryThreshold !== undefined
+        ) {
+          const freeDelivery = parseProductFreeDelivery({
+            freeDeliveryEnabled: body.freeDeliveryEnabled !== undefined
+              ? body.freeDeliveryEnabled
+              : prod.freeDeliveryEnabled,
+            freeDeliveryMinOrder: body.freeDeliveryMinOrder !== undefined
+              ? body.freeDeliveryMinOrder
+              : body.freeDeliveryThreshold !== undefined
+                ? body.freeDeliveryThreshold
+                : prod.freeDeliveryMinOrder
+          });
+          prod.freeDeliveryEnabled = freeDelivery.freeDeliveryEnabled;
+          prod.freeDeliveryMinOrder = freeDelivery.freeDeliveryMinOrder;
+        }
         if (body.stock !== undefined) prod.stock = parseStockQuantity(body.stock);
         if (body.inStock !== undefined) prod.inStock = body.inStock === true;
         else if (body.stock !== undefined) prod.inStock = prod.stock === null ? null : prod.stock > 0;
@@ -1364,6 +1391,24 @@ export const updateProduct = async (req, res) => {
     if (body.mrp !== undefined) updated.mrp = optionalNumber(body.mrp, 'MRP');
     else if (updated.discountPrice) updated.mrp = updated.price;
     updated.discount = discountPercentage ?? 0;
+    if (
+      body.freeDeliveryEnabled !== undefined ||
+      body.freeDeliveryMinOrder !== undefined ||
+      body.freeDeliveryThreshold !== undefined
+    ) {
+      const freeDelivery = parseProductFreeDelivery({
+        freeDeliveryEnabled: body.freeDeliveryEnabled !== undefined
+          ? body.freeDeliveryEnabled
+          : prods[idx].freeDeliveryEnabled,
+        freeDeliveryMinOrder: body.freeDeliveryMinOrder !== undefined
+          ? body.freeDeliveryMinOrder
+          : body.freeDeliveryThreshold !== undefined
+            ? body.freeDeliveryThreshold
+            : prods[idx].freeDeliveryMinOrder
+      });
+      updated.freeDeliveryEnabled = freeDelivery.freeDeliveryEnabled;
+      updated.freeDeliveryMinOrder = freeDelivery.freeDeliveryMinOrder;
+    }
     if (body.stock !== undefined) {
       updated.stock = parseStockQuantity(body.stock);
       updated.inStock = updated.stock === null ? null : updated.stock > 0;

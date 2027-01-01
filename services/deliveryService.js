@@ -147,9 +147,98 @@ const toNonNegativeNumberOrNull = value => {
   return Number.isFinite(num) && num >= 0 ? num : null;
 };
 
-export const calculateDeliveryQuote = async ({ pincode, subtotal = 0 } = {}) => {
+const roundCurrency = value => Math.round((Number(value) || 0) * 100) / 100;
+
+export const calculateProductFreeDelivery = ({ items = [] } = {}) => {
+  const groups = new Map();
+  const safeItems = Array.isArray(items) ? items : [];
+
+  safeItems.forEach((item, index) => {
+    if (!item || typeof item !== 'object') return;
+
+    const quantity = Number(item.quantity);
+    let lineTotal = toNonNegativeNumberOrNull(item.lineTotal ?? item.subtotal);
+    if (lineTotal === null) {
+      const unitPrice = toNonNegativeNumberOrNull(item.price ?? item.unitPrice);
+      lineTotal = unitPrice !== null && Number.isFinite(quantity) && quantity > 0
+        ? roundCurrency(unitPrice * quantity)
+        : 0;
+    }
+
+    const productKey = String(item.productId || item.id || item.product || '').trim() || `line-${index}`;
+    const enabledInput = item.freeDeliveryEnabled;
+    const enabled = enabledInput === true || enabledInput === 'true';
+    const threshold = toNonNegativeNumberOrNull(
+      item.freeDeliveryMinOrder ?? item.freeDeliveryThreshold
+    );
+    const existing = groups.get(productKey);
+
+    if (existing) {
+      existing.lineTotal = roundCurrency(existing.lineTotal + lineTotal);
+      if (!enabled || threshold === null) {
+        existing.enabled = false;
+        existing.threshold = null;
+      }
+    } else {
+      groups.set(productKey, {
+        productId: productKey,
+        lineTotal,
+        enabled: enabled && threshold !== null,
+        threshold: enabled ? threshold : null
+      });
+    }
+  });
+
+  const productGroups = [...groups.values()];
+  if (productGroups.length === 0) {
+    return {
+      freeDeliveryEligible: false,
+      freeDeliveryApplied: false,
+      freeDeliveryMinOrder: null,
+      amountForFreeDelivery: null,
+      items: []
+    };
+  }
+
+  const freeDeliveryEligible = productGroups.every(group =>
+    group.enabled && group.threshold !== null
+  );
+
+  const amountsNeeded = productGroups.map(group =>
+    group.enabled && group.threshold !== null
+      ? Math.max(0, roundCurrency(group.threshold - group.lineTotal))
+      : null
+  );
+  const freeDeliveryApplied = freeDeliveryEligible &&
+    amountsNeeded.every(amount => amount === 0);
+  const totalShortfall = freeDeliveryEligible
+    ? roundCurrency(amountsNeeded.reduce((sum, amount) => sum + amount, 0))
+    : null;
+  const amountForFreeDelivery = freeDeliveryEligible
+    ? (freeDeliveryApplied ? 0 : totalShortfall)
+    : null;
+  const freeDeliveryMinOrder = freeDeliveryEligible && productGroups.length === 1
+    ? productGroups[0].threshold
+    : null;
+
+  return {
+    freeDeliveryEligible,
+    freeDeliveryApplied,
+    freeDeliveryMinOrder,
+    amountForFreeDelivery,
+    items: productGroups.map((group, index) => ({
+      productId: group.productId,
+      lineTotal: group.lineTotal,
+      freeDeliveryEnabled: group.enabled,
+      freeDeliveryMinOrder: group.threshold,
+      qualified: group.enabled && group.threshold !== null && group.lineTotal >= group.threshold,
+      amountForFreeDelivery: amountsNeeded[index]
+    }))
+  };
+};
+
+export const calculateDeliveryQuote = async ({ pincode, subtotal = 0, items = [] } = {}) => {
   const cleanPincode = String(pincode || '').trim();
-  const normalizedSubtotal = Math.max(0, Number(subtotal) || 0);
 
   if (!INDIAN_PINCODE_REGEX.test(cleanPincode)) {
     return {
@@ -317,32 +406,16 @@ export const calculateDeliveryQuote = async ({ pincode, subtotal = 0 } = {}) => 
         ? zoneCharge
         : globalCharge;
 
-  // Priority 1: Pincode-specific freeDeliveryMinOrder
-  // Priority 2: Assigned DeliveryZone freeDeliveryMinOrder
-  // Priority 3: Global DeliverySettings freeDeliveryMinOrder
-  // Note: 0 or null disables free delivery minimum so baseDeliveryCharge applies
-  const pincodeFreeMin = toNonNegativeNumberOrNull(dbPincode?.freeDeliveryMinOrder);
-  const zoneFreeMin = toNonNegativeNumberOrNull(activeZone?.freeDeliveryMinOrder);
-  const globalFreeMin = toNonNegativeNumberOrNull(settings?.freeDeliveryMinOrder);
-  const rawFreeDeliveryMinOrder =
-    pincodeFreeMin !== null
-      ? pincodeFreeMin
-      : zoneFreeMin !== null
-        ? zoneFreeMin
-        : globalFreeMin;
-  const freeDeliveryMinOrder =
-    rawFreeDeliveryMinOrder !== null && rawFreeDeliveryMinOrder > 0
-      ? rawFreeDeliveryMinOrder
-      : null;
-
-  // Free delivery eligibility based on product subtotal before coupon discounts & excluding delivery charges
-  const freeDeliveryApplied =
-    freeDeliveryMinOrder !== null && normalizedSubtotal >= freeDeliveryMinOrder;
+  // Free delivery is product-specific. Global/pincode/zone freeDeliveryMinOrder
+  // fields are intentionally ignored so they cannot apply to ineligible products.
+  const productFreeDelivery = calculateProductFreeDelivery({ items });
+  const {
+    freeDeliveryEligible,
+    freeDeliveryApplied,
+    freeDeliveryMinOrder,
+    amountForFreeDelivery
+  } = productFreeDelivery;
   const deliveryCharge = freeDeliveryApplied ? 0 : baseDeliveryCharge;
-  const amountForFreeDelivery =
-    freeDeliveryMinOrder !== null && !freeDeliveryApplied
-      ? Math.max(0, Math.round((freeDeliveryMinOrder - normalizedSubtotal) * 100) / 100)
-      : 0;
 
   const estimatedDelivery =
     dbPincode?.estimatedDelivery ||
@@ -365,10 +438,12 @@ export const calculateDeliveryQuote = async ({ pincode, subtotal = 0 } = {}) => 
     zoneId: activeZone?._id ? String(activeZone._id) : null,
     zoneName: activeZone?.name || '',
     baseDeliveryCharge,
+    freeDeliveryEligible,
     freeDeliveryMinOrder,
     freeDeliveryApplied,
     deliveryCharge,
-    amountForFreeDelivery
+    amountForFreeDelivery,
+    freeDeliveryItems: productFreeDelivery.items
   };
 };
 

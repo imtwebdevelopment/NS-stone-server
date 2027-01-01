@@ -4,6 +4,7 @@ import {
   parseProductPricing,
   parseProductBestPriceTiers,
   getBestPriceForQuantity,
+  parseProductFreeDelivery,
   withOriginalPrice
 } from './productPricing.js';
 
@@ -88,4 +89,27 @@ test('applies the lowest applicable best price tier for a quantity', () => {
   assert.equal(getBestPriceForQuantity(product, 29, 200), 180);
   assert.equal(getBestPriceForQuantity(product, 30, 200), 160);
   assert.equal(getBestPriceForQuantity({ bestPrice: 185, bestPriceUnits: 5 }, 5, 200), 185);
+});
+
+test('parses product-wise free delivery settings', () => {
+  assert.deepEqual(parseProductFreeDelivery({
+    freeDeliveryEnabled: false,
+    freeDeliveryMinOrder: 1999
+  }), { freeDeliveryEnabled: false, freeDeliveryMinOrder: null });
+  assert.deepEqual(parseProductFreeDelivery({
+    freeDeliveryEnabled: true,
+    freeDeliveryMinOrder: '1999'
+  }), { freeDeliveryEnabled: true, freeDeliveryMinOrder: 1999 });
+  assert.deepEqual(parseProductFreeDelivery({
+    freeDeliveryEnabled: true,
+    freeDeliveryThreshold: 2500
+  }), { freeDeliveryEnabled: true, freeDeliveryMinOrder: 2500 });
+  assert.throws(() => parseProductFreeDelivery({
+    freeDeliveryEnabled: true,
+    freeDeliveryMinOrder: ''
+  }), /threshold price is required/);
+  assert.throws(() => parseProductFreeDelivery({
+    freeDeliveryEnabled: true,
+    freeDeliveryMinOrder: -1
+  }), /non-negative number/);
 });

@@ -124,6 +124,28 @@ export const parseProductBestPriceTiers = (
   };
 };
 
+export const parseProductFreeDelivery = (input = {}) => {
+  const enabledInput = input?.freeDeliveryEnabled;
+  const enabled = enabledInput === true || enabledInput === 'true' || enabledInput === 1;
+  if (!enabled) {
+    return { freeDeliveryEnabled: false, freeDeliveryMinOrder: null };
+  }
+
+  const rawThreshold = input?.freeDeliveryMinOrder ?? input?.freeDeliveryThreshold;
+  if (
+    rawThreshold === null ||
+    rawThreshold === undefined ||
+    (typeof rawThreshold === 'string' && rawThreshold.trim() === '')
+  ) {
+    const error = new Error('Free delivery threshold price is required when free delivery is enabled');
+    error.status = 400;
+    throw error;
+  }
+
+  const freeDeliveryMinOrder = optionalNumber(rawThreshold, 'Free delivery threshold price');
+  return { freeDeliveryEnabled: true, freeDeliveryMinOrder };
+};
+
 export const getProductBestPriceTiers = product => {
   const rawTiers = Array.isArray(product?.bestPriceTiers) ? product.bestPriceTiers : [];
   const normalized = rawTiers

@@ -98,7 +98,8 @@ export const quoteDelivery = async (req, res) => {
   try {
     const pincode = String(req.body?.pincode || '').trim();
     const subtotal = Number(req.body?.subtotal) || 0;
-    const result = await calculateDeliveryQuote({ pincode, subtotal });
+    const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 100) : [];
+    const result = await calculateDeliveryQuote({ pincode, subtotal, items });
     if (!INDIAN_PINCODE_REGEX.test(pincode)) {
       return res.status(400).json(result);
     }

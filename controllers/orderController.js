@@ -257,10 +257,16 @@ export const createOrder = async (req, res) => {
         0
       );
 
-      // Independently validate pincode, serviceability, and location-based delivery charge on backend
+      // Independently validate pincode, serviceability, and product-wise free delivery rules on backend
       const deliveryQuote = await calculateDeliveryQuote({
         pincode: shippingAddress?.pincode,
-        subtotal: computedItemsPrice
+        subtotal: computedItemsPrice,
+        items: orderLines.map(line => ({
+          productId: String(line.productId),
+          lineTotal: line.price * line.quantity,
+          freeDeliveryEnabled: line.product?.freeDeliveryEnabled === true,
+          freeDeliveryMinOrder: line.product?.freeDeliveryMinOrder ?? null
+        }))
       });
       if (!deliveryQuote.serviceable) {
         throw createHttpError(
