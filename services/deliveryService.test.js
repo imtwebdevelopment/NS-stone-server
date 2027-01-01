@@ -21,7 +21,7 @@ test('does not grant free delivery when a product has it disabled', () => {
   assert.equal(result.freeDeliveryMinOrder, null);
 });
 
-test('does not grant free delivery for mixed carts containing an ineligible product', () => {
+test('grants free delivery for the whole cart when one enabled product qualifies even if other products do not', () => {
   const result = calculateProductFreeDelivery({
     items: [
       {
@@ -41,9 +41,47 @@ test('does not grant free delivery for mixed carts containing an ineligible prod
     ]
   });
 
-  assert.equal(result.freeDeliveryEligible, false);
+  assert.equal(result.freeDeliveryEligible, true);
+  assert.equal(result.freeDeliveryApplied, true);
+  assert.equal(result.amountForFreeDelivery, 0);
+  assert.equal(result.items.find(item => item.productId === 'p1').qualified, true);
+  assert.equal(result.items.find(item => item.productId === 'p2').qualified, false);
+});
+
+test('reports the smallest product shortfall when enabled products are below threshold and other products are ineligible', () => {
+  const result = calculateProductFreeDelivery({
+    items: [
+      {
+        productId: 'p1',
+        quantity: 1,
+        lineTotal: 1500,
+        freeDeliveryEnabled: true,
+        freeDeliveryMinOrder: 2000
+      },
+      {
+        productId: 'p2',
+        quantity: 1,
+        lineTotal: 500,
+        freeDeliveryEnabled: true,
+        freeDeliveryMinOrder: 1000
+      },
+      {
+        productId: 'p3',
+        quantity: 1,
+        lineTotal: 4000,
+        freeDeliveryEnabled: false,
+        freeDeliveryMinOrder: null
+      }
+    ]
+  });
+
+  assert.equal(result.freeDeliveryEligible, true);
   assert.equal(result.freeDeliveryApplied, false);
-  assert.equal(result.amountForFreeDelivery, null);
+  assert.equal(result.amountForFreeDelivery, 500);
+  assert.deepEqual(
+    result.items.map(item => item.amountForFreeDelivery),
+    [500, 500, null]
+  );
 });
 
 test('applies free delivery when every cart product is eligible and meets its threshold', () => {
@@ -74,7 +112,7 @@ test('applies free delivery when every cart product is eligible and meets its th
   assert.equal(result.items.every(item => item.qualified), true);
 });
 
-test('reports the combined shortfall when eligible products are below threshold', () => {
+test('reports the smallest shortfall when enabled products are below threshold', () => {
   const result = calculateProductFreeDelivery({
     items: [
       {
@@ -96,7 +134,7 @@ test('reports the combined shortfall when eligible products are below threshold'
 
   assert.equal(result.freeDeliveryEligible, true);
   assert.equal(result.freeDeliveryApplied, false);
-  assert.equal(result.amountForFreeDelivery, 900);
+  assert.equal(result.amountForFreeDelivery, 400);
   assert.deepEqual(
     result.items.map(item => item.amountForFreeDelivery),
     [500, 400]

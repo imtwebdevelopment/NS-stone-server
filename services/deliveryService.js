@@ -173,18 +173,19 @@ export const calculateProductFreeDelivery = ({ items = [] } = {}) => {
     );
     const existing = groups.get(productKey);
 
+    const lineEnabled = enabled && threshold !== null;
     if (existing) {
       existing.lineTotal = roundCurrency(existing.lineTotal + lineTotal);
-      if (!enabled || threshold === null) {
-        existing.enabled = false;
-        existing.threshold = null;
+      if (!existing.enabled && lineEnabled) {
+        existing.enabled = true;
+        existing.threshold = threshold;
       }
     } else {
       groups.set(productKey, {
         productId: productKey,
         lineTotal,
-        enabled: enabled && threshold !== null,
-        threshold: enabled ? threshold : null
+        enabled: lineEnabled,
+        threshold: lineEnabled ? threshold : null
       });
     }
   });
@@ -200,22 +201,25 @@ export const calculateProductFreeDelivery = ({ items = [] } = {}) => {
     };
   }
 
-  const freeDeliveryEligible = productGroups.every(group =>
+  // Any product with free delivery enabled can unlock free delivery for the
+  // entire cart once its own line total reaches its configured threshold.
+  const eligibleGroups = productGroups.filter(group =>
     group.enabled && group.threshold !== null
   );
+  const freeDeliveryEligible = eligibleGroups.length > 0;
 
   const amountsNeeded = productGroups.map(group =>
     group.enabled && group.threshold !== null
       ? Math.max(0, roundCurrency(group.threshold - group.lineTotal))
       : null
   );
-  const freeDeliveryApplied = freeDeliveryEligible &&
-    amountsNeeded.every(amount => amount === 0);
-  const totalShortfall = freeDeliveryEligible
-    ? roundCurrency(amountsNeeded.reduce((sum, amount) => sum + amount, 0))
+  const eligibleShortfalls = amountsNeeded.filter(amount => amount !== null);
+  const freeDeliveryApplied = eligibleShortfalls.some(amount => amount === 0);
+  const smallestShortfall = eligibleShortfalls.length > 0
+    ? Math.min(...eligibleShortfalls)
     : null;
   const amountForFreeDelivery = freeDeliveryEligible
-    ? (freeDeliveryApplied ? 0 : totalShortfall)
+    ? (freeDeliveryApplied ? 0 : smallestShortfall)
     : null;
   const freeDeliveryMinOrder = freeDeliveryEligible && productGroups.length === 1
     ? productGroups[0].threshold
@@ -407,7 +411,8 @@ export const calculateDeliveryQuote = async ({ pincode, subtotal = 0, items = []
         : globalCharge;
 
   // Free delivery is product-specific. Global/pincode/zone freeDeliveryMinOrder
-  // fields are intentionally ignored so they cannot apply to ineligible products.
+  // fields are intentionally ignored; an enabled product must meet its own
+  // threshold, after which free delivery applies to the entire cart.
   const productFreeDelivery = calculateProductFreeDelivery({ items });
   const {
     freeDeliveryEligible,
